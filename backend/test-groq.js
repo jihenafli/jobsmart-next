@@ -9,7 +9,6 @@ const groq = new Groq({
 async function test() {
   try {
     console.log("🔑 API Key présente :", !!process.env.GROQ_API_KEY);
-    console.log("🔑 Début de la clé :", process.env.GROQ_API_KEY?.slice(0, 8));
 
     console.log("\n📋 Modèles accessibles :");
 

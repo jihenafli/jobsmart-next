@@ -23,7 +23,6 @@ async function sendApplication({
   console.log("=================================");
   console.log("EMAIL SERVICE APPELÉ");
   console.log("TO =", to);
-  console.log("EMAIL_USER =", process.env.EMAIL_USER);
   console.log("=================================");
 
   if (!to) throw new Error("Email destinataire manquant (to)");
