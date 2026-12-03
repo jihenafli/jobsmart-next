@@ -330,8 +330,15 @@ export default function Dashboard() {
                     <div style={{ display:'flex', gap:6, marginTop:8, flexWrap:'wrap' }}>
                       <span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'var(--bg3)', color:'var(--muted)', border:'1px solid var(--border)' }}>{job.platform}</span>
                       {job.salary&&job.salary!=='Selon profil'&&<span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'var(--bg3)', color:'var(--muted)', border:'1px solid var(--border)' }}>{job.salary}</span>}
-                      {job.isRemote&&<span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'rgba(79,142,247,.08)', color:'var(--blue)', border:'1px solid rgba(79,142,247,.2)' }}>🌍 Remote</span>}
-                      {job.companyEmail&&<span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'var(--green-gl)', color:'var(--green)', border:'1px solid rgba(0,214,143,.2)' }}>📧 Email trouvé</span>}
+                      {job.workMode==='remote'&&<span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'rgba(79,142,247,.08)', color:'var(--blue)', border:'1px solid rgba(79,142,247,.2)' }}>🌍 Remote</span>}
+                      {job.workMode==='hybrid'&&<span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'rgba(139,92,246,.08)', color:'var(--purple)', border:'1px solid rgba(139,92,246,.2)' }}>🏠 Hybride</span>}
+                      {job.workMode==='onsite'&&<span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'var(--bg3)', color:'var(--muted)', border:'1px solid var(--border)' }}>📍 Sur site</span>}
+                      {job.companyEmailVerified === true && (
+                        <span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'var(--green-gl)', color:'var(--green)', border:'1px solid rgba(0,214,143,.2)' }}>📧 Email vérifié</span>
+                      )}
+                      {job.companyEmail && job.companyEmailVerified !== true && (
+                        <span style={{ fontSize:11, padding:'3px 8px', borderRadius:20, background:'var(--bg3)', color:'var(--muted)', border:'1px solid var(--border)' }}>Email non vérifié</span>
+                      )}
                     </div>
                     {job.matchReasons?.[0]&&<p style={{ fontSize:12, color:'var(--muted)', marginTop:8 }}>✓ {job.matchReasons[0]}</p>}
                     {job.url&&<a href={job.url} target="_blank" rel="noreferrer" style={{ fontSize:12, color:'var(--green)', textDecoration:'none', display:'inline-block', marginTop:8 }}>Voir l'offre →</a>}
@@ -387,7 +394,12 @@ export default function Dashboard() {
               <div style={{ marginBottom:16 }}>
                 <label style={{ fontSize:11, fontWeight:600, display:'block', marginBottom:6, color:'var(--muted)', textTransform:'uppercase', letterSpacing:.5 }}>
                   Email du recruteur
-                  {activeJob?.companyEmail&&<span style={{ fontSize:10, color:'var(--green)', marginLeft:8, background:'var(--green-gl)', padding:'2px 8px', borderRadius:12, border:'1px solid rgba(0,214,143,.2)' }}>✓ Auto-détecté</span>}
+                  {activeJob?.companyEmailVerified === true && (
+                    <span style={{ fontSize:10, color:'var(--green)', marginLeft:8, background:'var(--green-gl)', padding:'2px 8px', borderRadius:12, border:'1px solid rgba(0,214,143,.2)' }}>✓ Auto-détecté</span>
+                  )}
+                  {activeJob?.companyEmail && activeJob?.companyEmailVerified !== true && (
+                    <span style={{ fontSize:10, color:'var(--muted)', marginLeft:8, background:'var(--bg3)', padding:'2px 8px', borderRadius:12, border:'1px solid var(--border)' }}>Email non vérifié</span>
+                  )}
                 </label>
                 <input value={recEmail} onChange={e=>setRecEmail(e.target.value)} placeholder="recruteur@entreprise.com" style={{ maxWidth:400 }}/>
                 <p style={{ fontSize:11, color:'var(--muted)', marginTop:6 }}>📎 CV joint automatiquement</p>

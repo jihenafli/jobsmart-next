@@ -16,6 +16,7 @@ const ApplyAgent     = require('../agents/ApplyAgent');
 const EmailAgent     = require('../agents/EmailAgent');
 const CoachAgent     = require('../agents/CoachAgent');
 const InterviewAgent = require('../agents/InterviewAgent');
+const { verifyEmail, isDisposableDomain } = require('../agents/emailVerify');
 
 
 // ============================================
@@ -179,12 +180,12 @@ jobsRouter.post('/search', auth, async (req, res) => {
       agent: 'Hunter Agent', message: `Recherche: ${jobTitles.join(', ')}`
     });
 
-    const rawJobs = await HunterAgent.search(jobTitles, req.body.country || 'TN');
+    const rawJobs = await HunterAgent.search(jobTitles, req.body.country || 'TN', cv.analysis);
 
     const scored = await Promise.all(
       rawJobs.map(async job => {
         const match = await HunterAgent.scoreMatch(cv.analysis, job);
-        return { ...job, matchScore: match.score || 60 };
+        return { ...job, matchScore: match.score ?? 60 };
       })
     );
 
@@ -219,17 +220,24 @@ appRouter.post('/send', auth, async (req, res) => {
     const { job, coverLetter, recipientEmail } = req.body;
     const user = req.user;
 
-    const rawEmail = recipientEmail || job?.companyEmail;
+    let to = null;
 
-    // ✅ Validation email — évite les timeouts SMTP sur emails invalides
-    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-    const to = rawEmail && emailRegex.test(rawEmail.trim()) ? rawEmail.trim() : null;
+    // companyEmail / companyEmailVerified come from the client in req.body.job
+    // and must NEVER be trusted. Only an explicitly supplied recipientEmail is
+    // accepted, after syntax + disposable-domain validation.
+    if (recipientEmail) {
+      const { syntaxValid } = verifyEmail(recipientEmail);
+      if (!syntaxValid) {
+        return res.status(400).json({ error: `Email invalide : "${recipientEmail}" — vérifiez l'adresse saisie` });
+      }
+      if (isDisposableDomain(recipientEmail)) {
+        return res.status(400).json({ error: `Email non accepté : "${recipientEmail}" — domaine non autorisé` });
+      }
+      to = recipientEmail.trim();
+    }
 
-    console.log('📧 rawEmail =', rawEmail);
-    console.log('📧 to (validé) =', to);
-
-    if (recipientEmail && !to) {
-      return res.status(400).json({ error: `Email invalide : "${recipientEmail}" — vérifiez l'adresse saisie` });
+    if (!to) {
+      return res.status(400).json({ error: 'Aucun destinataire valide fourni' });
     }
 
     const cv = await CV.findOne({ userId: user._id }).sort({ createdAt: -1 });

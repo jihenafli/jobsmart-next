@@ -12,14 +12,14 @@ const COUNTRY_QUERY = {
 
 class HunterAgent {
   // Chercher les vraies offres via JSearch API
-  async search(jobTitles, countryCode) {
+  async search(jobTitles, countryCode, cvAnalysis) {
     console.log(`🤖 Hunter Agent: recherche ${jobTitles.join(', ')} en ${countryCode}`);
     if (!process.env.JSEARCH_API_KEY) {
       console.error('❌ JSEARCH_API_KEY manquante');
       return [];
     }
 
-    const location = COUNTRY_QUERY[countryCode] || 'Remote';
+    const location = COUNTRY_QUERY[countryCode] || 'Non précisé';
     const allJobs  = [];
 
     for (const title of jobTitles.slice(0, 2)) {
@@ -31,20 +31,35 @@ class HunterAgent {
           timeout: 15000,
         });
 
-        const jobs = (res.data?.data || []).map(j => ({
-          title:        j.job_title || '',
-          company:      j.employer_name || '',
-          location:     j.job_city ? `${j.job_city}, ${j.job_country}` : location,
-          salary:       this._formatSalary(j, countryCode),
-          url:          j.job_apply_link || j.job_google_link || '',
-          description:  (j.job_description || '').slice(0, 500),
-          platform:     j.job_publisher || 'Indeed',
-          companyEmail: null,
-          jobId:        j.job_id || '',
-          postedAt:     j.job_posted_at_datetime_utc || '',
-          isRemote:     j.job_is_remote || false,
-          applyLink:    j.job_apply_link || '',
-        }));
+        const jobs = (res.data?.data || []).map(j => {
+          const city = j.job_city || '';
+          const country = j.job_country || '';
+          const workMode = require('./workMode').classifyWorkMode({
+            jobIsRemote: j.job_is_remote === true,
+            locationText: `${city} ${country}`,
+            hybridText: `${j.job_title || ''} ${city}`,
+          });
+          const loc = require('./workMode').computeLocation({
+            workMode, city, country,
+          });
+          return {
+            title:        j.job_title || '',
+            company:      j.employer_name || '',
+            location:     loc,
+            salary:       this._formatSalary(j, countryCode),
+            url:          j.job_apply_link || j.job_google_link || '',
+            description:  (j.job_description || '').slice(0, 500),
+            platform:     j.job_publisher || 'Indeed',
+            companyEmail: null,
+            companyEmailVerified: false,
+            jobId:        j.job_id || '',
+            postedAt:     j.job_posted_at_datetime_utc || '',
+            isRemote:     workMode === 'remote',
+            workMode,
+            providerIsRemote: j.job_is_remote === true,
+            applyLink:    j.job_apply_link || '',
+          };
+        });
 
         allJobs.push(...jobs);
         console.log(`✅ Hunter Agent: ${jobs.length} offres pour "${shortTitle}"`);
@@ -54,17 +69,33 @@ class HunterAgent {
       }
     }
 
-    // Dédoublonner
-    const seen = new Set();
-    return allJobs.filter(j => {
-      const k = j.jobId || `${j.title}-${j.company}`.toLowerCase();
-      if (seen.has(k)) return false;
-      seen.add(k); return true;
-    });
+    // P1: deterministic relevance filtering (skills / seniority / unrelated roles).
+    // Keeps the public response shape unchanged; only removes irrelevant jobs.
+    const { filterJobs } = require('./jobFilter');
+    const { accepted, rejected } = filterJobs(allJobs, cvAnalysis || {});
+    if (rejected.length) {
+      console.log(`🧹 Hunter Agent: ${rejected.length} offres filtrées (non pertinentes)`);
+      for (const r of rejected.slice(0, 5)) {
+        console.log(`   • rejet: "${r.title}" @ ${r.company} — ${r.reason}`);
+      }
+    }
+
+    // P3: deduplication robuste (ID, URL canonique, ou titre+entreprise+lieu+remote).
+    const { dedupeJobs } = require('./dedupe');
+    return dedupeJobs(accepted);
   }
 
-  // Calculer score de compatibilité
+  // Calculer score de compatibilité (P2: hybride déterministe + IA).
+  // Poids: 60% déterministe (fiable, reproductible) + 40% IA (nuance).
+  // L'IA n'est acceptée que si score numérique valide dans [0,100]; sinon on
+  // retombe sur le score déterministe. Aucun score IA fabriqué en cas d'échec.
   async scoreMatch(cvAnalysis, job) {
+    const { deterministicScore, clamp } = require('./matchScore');
+    const det = deterministicScore(cvAnalysis, job);
+
+    let aiScore = null;
+    let aiReasons = [];
+    let aiMissing = [];
     try {
       const res = await groq.chat.completions.create({
         model: MODEL, temperature: 0.1, max_tokens: 300,
@@ -75,10 +106,27 @@ Offre: ${job.title} - ${job.description?.slice(0,300)}
 
 JSON: {"score":85,"reasons":["raison"],"missing":["manque"]}` }],
       });
-      return JSON.parse(clean(res.choices[0].message.content));
-    } catch {
-      return { score: 65, reasons: ['Profil compatible'], missing: [] };
+      const parsed = JSON.parse(clean(res.choices[0].message.content));
+      const s = parsed && parsed.score;
+      if (typeof s === 'number' && isFinite(s) && s >= 0 && s <= 100) {
+        aiScore = s;
+        aiReasons = Array.isArray(parsed.reasons) ? parsed.reasons : [];
+        aiMissing = Array.isArray(parsed.missing) ? parsed.missing : [];
+      } else {
+        console.warn(`⚠️ scoreMatch: score IA invalide (${JSON.stringify(s)}), fallback déterministe`);
+      }
+    } catch (e) {
+      console.warn(`⚠️ scoreMatch: échec IA (${e.message}), fallback déterministe`);
     }
+
+    const finalScore = aiScore === null ? det : clamp(0.6 * det + 0.4 * aiScore);
+    return {
+      score: finalScore,
+      deterministicScore: det,
+      aiScore,
+      reasons: aiReasons,
+      missing: aiMissing,
+    };
   }
 
   // Trouver email entreprise
