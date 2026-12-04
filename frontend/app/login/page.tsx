@@ -24,7 +24,7 @@ export default function Login() {
 
   return (
     <div style={{ minHeight:'100vh', display:'flex', alignItems:'center', justifyContent:'center', background:'var(--bg)' }}>
-      <div style={{ width:'100%', maxWidth:400, padding:'0 20px' }}>
+      <div className="page-container" style={{ width:'100%', maxWidth:400, padding:'0 20px' }}>
         <div style={{ textAlign:'center', marginBottom:32 }}>
           <div style={{ display:'inline-flex', alignItems:'center', gap:8, marginBottom:8 }}>
             <div style={{ width:10, height:10, borderRadius:'50%', background:'var(--green)', boxShadow:'0 0 8px var(--green)' }}/>

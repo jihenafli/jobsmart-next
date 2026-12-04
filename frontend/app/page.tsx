@@ -6,7 +6,7 @@ export default function Home() {
     <main style={{ minHeight: '100vh', background: 'var(--bg)', display: 'flex', flexDirection: 'column' }}>
 
       {/* Navbar */}
-      <nav style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 40px', borderBottom: '1px solid var(--border)' }}>
+      <nav className="landing-nav" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '20px 40px', borderBottom: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <div style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--green)', boxShadow: '0 0 8px var(--green)' }}/>
           <span style={{ fontFamily: 'Syne', fontWeight: 800, fontSize: 18 }}>JobSmart AI</span>
@@ -18,7 +18,7 @@ export default function Home() {
       </nav>
 
       {/* Hero */}
-      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '80px 40px' }}>
+      <div className="landing-hero" style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', padding: '80px 40px' }}>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'var(--green-gl)', border: '1px solid rgba(0,214,143,0.2)', borderRadius: 20, padding: '6px 16px', marginBottom: 32 }}>
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: 'var(--green)' }}/>
           <span style={{ fontSize: 12, color: 'var(--green)', fontWeight: 500 }}>Propulsé par Groq LLaMA 3.3 · 6 agents IA</span>
@@ -58,7 +58,7 @@ export default function Home() {
       </div>
 
       {/* Features */}
-      <div style={{ padding: '80px 40px', maxWidth: 1100, margin: '0 auto', width: '100%' }}>
+      <div className="landing-features" style={{ padding: '80px 40px', maxWidth: 1100, margin: '0 auto', width: '100%' }}>
         <h2 style={{ fontSize: 36, textAlign: 'center', marginBottom: 48 }}>
           6 Agents IA qui travaillent <span className="gradient-text">pour toi</span>
         </h2>
@@ -89,7 +89,7 @@ export default function Home() {
         </Link>
       </div>
 
-      <footer style={{ borderTop: '1px solid var(--border)', padding: '20px 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--muted)', fontSize: 12 }}>
+      <footer className="landing-footer" style={{ borderTop: '1px solid var(--border)', padding: '20px 40px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: 'var(--muted)', fontSize: 12 }}>
         <span>© 2026 JobSmart AI</span>
         <span>Propulsé par Groq · JSearch · MongoDB</span>
       </footer>

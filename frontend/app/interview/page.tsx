@@ -81,6 +81,7 @@ function InterviewCoachContent() {
   const [finalScore,   setFinalScore]   = useState(0);
   const [activeTab,    setActiveTab]    = useState<'practice'|'tips'|'prep'>('practice');
   const [startTime,    setStartTime]    = useState(Date.now());
+  const [questionsSource, setQuestionsSource] = useState<'ai'|'fallback'>('fallback');
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const textRef   = useRef<HTMLTextAreaElement>(null);
 
@@ -94,18 +95,22 @@ function InterviewCoachContent() {
   const startInterview = async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/interview/questions', {
+      const res = await fetch('/api/applications/interview/questions', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          jobTitle, company, skills: cvSkills || cvDescription,
-          interviewType, cvDescription,
+          job: { title: jobTitle, company },
+          type: interviewType,
+          skills: cvSkills || cvDescription,
+          cvDescription,
         }),
       });
       const data = await res.json();
-      const qs: Question[] = (res.ok && data.questions?.length)
+      const aiQuestions: Question[] = (res.ok && Array.isArray(data.questions) && data.questions.length)
         ? data.questions
-        : getFallback(interviewType);
+        : [];
+      const qs: Question[] = aiQuestions.length ? aiQuestions : getFallback(interviewType);
+      setQuestionsSource(aiQuestions.length ? 'ai' : 'fallback');
 
       setQuestions(qs);
       setCurrentQ(0); setAnswers([]); setAnswer('');
@@ -113,6 +118,7 @@ function InterviewCoachContent() {
       setStartTime(Date.now());
       setPhase('session');
     } catch {
+      setQuestionsSource('fallback');
       setQuestions(getFallback(interviewType));
       setPhase('session');
     } finally {
@@ -143,7 +149,7 @@ function InterviewCoachContent() {
     const timeSpent = Math.round((Date.now() - startTime) / 1000);
 
     try {
-      const res = await fetch('/api/interview/evaluate', {
+      const res = await fetch('/api/applications/interview/evaluate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -223,8 +229,8 @@ function InterviewCoachContent() {
       `}</style>
 
       {/* NAVBAR */}
-      <nav style={{ background:'var(--bg2)', borderBottom:'1px solid var(--border)', padding:'0 24px', height:54, display:'flex', alignItems:'center', justifyContent:'space-between', position:'sticky', top:0, zIndex:100 }}>
-        <div style={{ display:'flex', alignItems:'center', gap:8 }}>
+      <nav style={{ background:'var(--bg2)', borderBottom:'1px solid var(--border)', padding:'8px 16px', minHeight:54, display:'flex', flexWrap:'wrap', alignItems:'center', justifyContent:'space-between', gap:8, maxWidth:'100%', boxSizing:'border-box', position:'sticky', top:0, zIndex:100 }}>
+        <div style={{ display:'flex', flexWrap:'wrap', alignItems:'center', gap:8, minWidth:0 }}>
           <div style={{ width:8, height:8, borderRadius:'50%', background:'#8b5cf6', boxShadow:'0 0 8px #8b5cf6' }}/>
           <span style={{ fontFamily:'Syne', fontWeight:800, fontSize:16 }}>Interview Coach <span style={{ color:'#8b5cf6' }}>IA</span></span>
           {fromCV && cvTitle && (
@@ -233,14 +239,14 @@ function InterviewCoachContent() {
             </span>
           )}
         </div>
-        <div style={{ display:'flex', gap:10 }}>
+        <div style={{ display:'flex', flexWrap:'wrap', gap:10, maxWidth:'100%' }}>
           <Link href="/welcome"   className="btn" style={{ fontSize:12, padding:'5px 14px' }}>← Accueil</Link>
           <Link href="/cv"        className="btn" style={{ fontSize:12, padding:'5px 14px' }}>📄 Mon CV</Link>
           <Link href="/dashboard" className="btn" style={{ fontSize:12, padding:'5px 14px' }}>🔍 Offres</Link>
         </div>
       </nav>
 
-      <div style={{ maxWidth:860, margin:'0 auto', padding:'32px 20px' }}>
+      <div className="page-container" style={{ maxWidth:860, margin:'0 auto', padding:'32px 20px' }}>
 
         {/* ══════════════ HOME ══════════════ */}
         {phase === 'home' && (
@@ -269,7 +275,7 @@ function InterviewCoachContent() {
             </div>
 
             {/* Tabs */}
-            <div style={{ display:'flex', gap:4, marginBottom:28, background:'var(--bg2)', padding:4, borderRadius:10, border:'1px solid var(--border)', width:'fit-content', margin:'0 auto 28px' }}>
+            <div style={{ display:'flex', gap:4, marginBottom:28, background:'var(--bg2)', padding:4, borderRadius:10, border:'1px solid var(--border)', width:'fit-content', maxWidth:'100%', overflowX:'auto', margin:'0 auto 28px' }}>
               {(['practice','tips','prep'] as const).map(k => (
                 <button key={k} onClick={() => setActiveTab(k)}
                   style={{ padding:'8px 16px', borderRadius:8, border:'none', cursor:'pointer', fontFamily:'inherit', fontSize:13, fontWeight:500, transition:'all .2s', background:activeTab===k?'#8b5cf6':'transparent', color:activeTab===k?'#fff':'var(--muted)' }}>
@@ -407,6 +413,9 @@ function InterviewCoachContent() {
               <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', marginBottom:8 }}>
                 <div style={{ display:'flex', alignItems:'center', gap:10 }}>
                   <span style={{ fontSize:13, color:'var(--muted)' }}>Question {currentQ+1} / {questions.length}</span>
+                  <span className="tag" style={{ background:questionsSource==='ai'?'rgba(0,214,143,.1)':'rgba(245,158,11,.1)', color:questionsSource==='ai'?'#00d68f':'#f59e0b', border:'none' }}>
+                    {questionsSource==='ai'?'IA':'Questions locales'}
+                  </span>
                   {q.category && <span className="tag" style={{ background:'rgba(139,92,246,.12)', color:'#8b5cf6', border:'1px solid rgba(139,92,246,.25)' }}>{q.category}</span>}
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:10 }}>

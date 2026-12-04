@@ -24,9 +24,6 @@ async function sendApplication({
 }) {
   if (!to) throw new Error('Destinataire manquant');
 
-  console.log('📧 EmailAgent: envoi vers', to);
-  console.log('📧 EMAIL_USER:', process.env.EMAIL_USER);
-
   const attachments = cvBuffer
     ? [{ filename: cvFileName || `CV_${candidateName}.pdf`, content: cvBuffer, contentType: 'application/pdf' }]
     : [];
@@ -65,7 +62,7 @@ async function sendApplication({
   });
 
   console.log('✅ Email envoyé:', info.messageId);
-  console.log('📨 Accepté:', info.accepted);
+  console.log('📨 Accepté:', info.accepted?.length || 0);
 
   if (info.rejected?.length > 0) {
     throw new Error(`Email rejeté: ${info.rejected.join(', ')}`);

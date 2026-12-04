@@ -1,59 +1,15 @@
-// Deterministic job filtering layer (P1).
+// Deterministic job filtering layer.
 // Pure functions, no I/O. Separated from HunterAgent for testability.
 // Does NOT change the public API response shape: it only decides which
 // already-normalized job objects are kept, and records internal reasons.
+// Normalization / synonyms live in ./normalize (single source of truth).
 
-// Canonical skill -> related terms / synonyms (matched as whole words).
-const SKILL_SYNONYMS = {
-  javascript: ['js', 'ecmascript', 'es6'],
-  typescript: ['ts'],
-  nodejs: ['node', 'node.js', 'nodejs', 'node js'],
-  react: ['react', 'react.js', 'reactjs', 'react js'],
-  reactnative: ['react native', 'react-native'],
-  nextjs: ['next', 'next.js', 'nextjs'],
-  vue: ['vue', 'vue.js', 'vuejs'],
-  angular: ['angular', 'angularjs', 'angular.js'],
-  express: ['express', 'express.js', 'expressjs'],
-  nestjs: ['nest', 'nestjs', 'nest.js'],
-  python: ['python', 'py'],
-  django: ['django'],
-  flask: ['flask'],
-  java: ['java'],
-  spring: ['spring', 'spring boot', 'springboot'],
-  csharp: ['c#', 'c sharp', '.net', 'dotnet', 'asp.net'],
-  php: ['php'],
-  laravel: ['laravel'],
-  ruby: ['ruby', 'rails', 'ruby on rails'],
-  go: ['golang', 'go lang', 'go'],
-  rust: ['rust'],
-  cpp: ['c++', 'cpp'],
-  sql: ['sql'],
-  mysql: ['mysql'],
-  postgresql: ['postgresql', 'postgres', 'psql'],
-  mongodb: ['mongodb', 'mongo', 'mongo db'],
-  redis: ['redis'],
-  graphql: ['graphql'],
-  rest: ['rest', 'restful', 'rest api'],
-  docker: ['docker'],
-  kubernetes: ['kubernetes', 'k8s'],
-  aws: ['aws', 'amazon web services'],
-  azure: ['azure'],
-  gcp: ['gcp', 'google cloud'],
-  git: ['git', 'github', 'gitlab'],
-  ci: ['ci/cd', 'cicd', 'ci cd', 'continuous integration'],
-  html: ['html', 'html5'],
-  css: ['css', 'css3', 'sass', 'scss', 'tailwind'],
-  machinelearning: ['machine learning', 'ml'],
-  ai: ['ai', 'artificial intelligence'],
-  data: ['data', 'analytics', 'big data'],
-  pytorch: ['pytorch'],
-  tensorflow: ['tensorflow'],
-  pandas: ['pandas'],
-  numpy: ['numpy'],
-};
+const {
+  normalize, containsTerm, skillOverlap, canonicalTitle, titlesEquivalent,
+} = require('./normalize');
 
-// Occupations that are clearly unrelated to a software/CV-tech profile.
-// Only used to REJECT when there is also no concrete skill overlap.
+// Occupations that are clearly unrelated to the candidate's known profile.
+// Only used to REJECT when there is also no concrete skill/title alignment.
 const UNRELATED_OCCUPATIONS = [
   'nurse', 'teacher', 'teaching', 'driver', 'delivery', 'courier',
   'sales', 'marketing', 'accountant', 'accounting', 'chef', 'cook',
@@ -72,45 +28,8 @@ const SENIOR_MARKERS = ['senior', 'sr.', 'sr ', 'lead', 'principal', 'manager', 
 const JUNIOR_MARKERS = ['junior', 'jr.', 'jr ', 'entry', 'graduate', 'grad ', 'intern', 'internship', 'stage', 'apprentice', 'trainee', 'no experience', '0-2 years', '0 to 2'];
 const INTERN_MARKERS = ['intern', 'internship', 'stage', 'apprentice', 'trainee'];
 
-function normalize(s) {
-  return String(s || '')
-    .toLowerCase()
-    .normalize('NFD').replace(/[\u0300-\u036f]/g, '') // strip accents
-    .replace(/[^a-z0-9+#.\s]/g, ' ')                  // keep . + # for c++, c#, node.js
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function containsTerm(haystackNorm, term) {
-  const t = normalize(term);
-  if (!t) return false;
-  // whole-word-ish match with boundary padding
-  return (` ${haystackNorm} `).includes(` ${t} `);
-}
-
-function skillVariants(skill) {
-  const key = normalize(skill).replace(/\s+/g, '');
-  const base = SKILL_SYNONYMS[key] || [skill];
-  return base;
-}
-
-// Returns { matched: [], missing: [] } comparing CV skills to job text.
-function skillOverlap(cvSkills, jobText) {
-  const hay = normalize(jobText);
-  const matched = [];
-  const missing = [];
-  for (const sk of (cvSkills || [])) {
-    const variants = skillVariants(sk);
-    if (variants.some(v => containsTerm(hay, v))) matched.push(sk);
-    else missing.push(sk);
-  }
-  return { matched, missing };
-}
-
 function detectSeniority(text) {
   const n = normalize(text);
-  // Require a seniority marker to be tied to a role/opening, not a generic noun
-  // phrase like "senior team" / "senior management" (which is not a senior role).
   const seniorRole = SENIOR_MARKERS.some(m => containsTerm(n, m)) &&
     !/senior\s+(team|management|staff|leadership|group|department)/.test(n) &&
     !/our\s+senior\s+/.test(n);
@@ -131,12 +50,9 @@ function candidateLevel(cvAnalysis) {
   return 'mid';
 }
 
+// Canonical-aware title alignment (FR/EN synonyms).
 function titleMatchesCvTitle(jobTitle, cvJobTitles) {
-  const jt = normalize(jobTitle);
-  return (cvJobTitles || []).some(t => {
-    const ct = normalize(t);
-    return ct && (jt.includes(ct) || ct.includes(jt));
-  });
+  return (cvJobTitles || []).some(t => titlesEquivalent(jobTitle, t));
 }
 
 // Core decision for a single normalized job.
@@ -157,12 +73,14 @@ function evaluateJob(job, cvAnalysis) {
   const jobSeniority = detectSeniority(text);
   const internship = isInternship(text);
 
-  // No data to judge skills -> accept safely (avoid false negatives).
+  // No data to judge -> accept safely (avoid false negatives).
   if (cvSkills.length === 0 && cvJobTitles.length === 0) {
     return { keep: true, reason: 'insufficient-candidate-skill-data' };
   }
 
   // 1) Clearly unrelated occupation AND no concrete skill/title alignment -> reject.
+  //    A canonical title match (e.g. "Aide-comptable" ~ "Assistant comptable")
+  //    protects relevant roles for non-tech profiles.
   if (unrelatedHit && !hasConcreteSkill && !titleAligned) {
     return { keep: false, reason: `unrelated-occupation:${unrelatedHit}` };
   }
@@ -212,8 +130,9 @@ function filterJobs(rawJobs, cvAnalysis) {
 module.exports = {
   filterJobs,
   evaluateJob,
-  skillOverlap,
+  titleMatchesCvTitle,
   detectSeniority,
   candidateLevel,
-  normalize,
+  canonicalTitle,
+  titlesEquivalent,
 };

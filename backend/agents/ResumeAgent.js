@@ -3,6 +3,7 @@ const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const MODEL = 'openai/gpt-oss-20b';
 
 const MAX_RETRIES = 2;
+const REQUEST_TIMEOUT_MS = 30000;
 
 function extractJSON(text) {
   text = text.replace(/```json/g, '').replace(/```/g, '').trim();
@@ -86,11 +87,10 @@ Format JSON attendu (pur, sans texte autour):
   "strengths": ["point fort 1", "point fort 2"],
   "improvements": ["amélioration 1", "amélioration 2"]
 }`
-          }],
-        });
+          }]
+        }, { timeout: REQUEST_TIMEOUT_MS });
 
         const raw = res.choices[0].message.content;
-        console.log('📄 Resume Agent raw response (200 chars):', raw.slice(0, 200));
 
         const parsed = extractJSON(raw);
         const validated = validateAnalysis(parsed);
@@ -127,8 +127,8 @@ Offre: ${jobDescription.slice(0, 600)}
 
 JSON:
 {"atsScore": 85, "matchedKeywords": ["Python"], "missingKeywords": ["Docker"], "recommendation": "conseil court"}`
-          }],
-        });
+          }]
+        }, { timeout: REQUEST_TIMEOUT_MS });
 
         return extractJSON(res.choices[0].message.content);
       } catch (e) {

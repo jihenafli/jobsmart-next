@@ -6,6 +6,7 @@ const MODEL    = 'openai/gpt-oss-20b';
 const jwt      = require('jsonwebtoken');
 const User     = require('../models/User');
 const { CV }   = require('../models/models');
+const cvPolicy = require('../services/cvPolicy');
 
 // ── Auth middleware ──
 const auth = async (req, res, next) => {
@@ -21,14 +22,45 @@ const auth = async (req, res, next) => {
 
 function clean(t) { return t.replace(/```json/g,'').replace(/```/g,'').trim(); }
 
+function aiParseError(res) {
+  return res.status(502).json({ error: 'Réponse IA invalide', code: 'AI_RESPONSE_INVALID' });
+}
+
+function aiProviderError(res, e) {
+  console.error('Erreur fournisseur IA:', e.message);
+  return res.status(502).json({ error: 'Fournisseur IA indisponible', code: 'AI_PROVIDER_ERROR' });
+}
+
+// Resolve the CV for a request: an owned cvId when supplied, otherwise the
+// user's active CV. Responds 404/409 and returns null when unavailable.
+async function resolveCV(req, res) {
+  const { cvId } = req.body || {};
+  if (cvId) {
+    const cv = await CV.findOne({ _id: cvId, userId: req.user._id });
+    if (!cv) { res.status(404).json({ error: 'CV introuvable' }); return null; }
+    if (!cvPolicy.isUsable(cv) || cv.active !== true) {
+      res.status(409).json({ error: 'CV non exploitable', code: 'CV_NOT_READY' });
+      return null;
+    }
+    return cv;
+  }
+  const cv = await CV.findOne({ userId: req.user._id, status: 'active', active: true })
+    .sort({ uploadedAt: -1, createdAt: -1 });
+  if (!cv) {
+    res.status(409).json({ error: 'Aucun CV actif. Uploadez votre CV pour activer cette fonctionnalité.', code: 'CV_REQUIRED' });
+    return null;
+  }
+  return cv;
+}
+
 // ══════════════════════════════════════════════════════════
 // POST /api/cv/scan — Scanner le CV avec le prompt pro
 // ══════════════════════════════════════════════════════════
 router.post('/scan', auth, async (req, res) => {
   try {
-    const { cvId, jobDescription } = req.body;
-    const cv = await CV.findOne({ _id: cvId, userId: req.user._id });
-    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    const { jobDescription } = req.body;
+    const cv = await resolveCV(req, res);
+    if (!cv) return;
 
     console.log('🔍 Scanner CV avec prompt ATS expert...');
 
@@ -108,33 +140,23 @@ ANALYSE DEMANDÉE — Réponds UNIQUEMENT en JSON valide sans backticks:
   ]
 }`;
 
-    const response = await groq.chat.completions.create({
-      model: MODEL, temperature: 0.2, max_tokens: 2000,
-      messages: [{ role: 'user', content: prompt }],
-    });
+    let response;
+    try {
+      response = await groq.chat.completions.create({
+        model: MODEL, temperature: 0.2, max_tokens: 2000,
+        messages: [{ role: 'user', content: prompt }],
+      });
+    } catch (e) { return aiProviderError(res, e); }
 
     let result;
     try {
       result = JSON.parse(clean(response.choices[0].message.content));
     } catch {
-      result = {
-        atsScore: cv.analysis?.atsScore || 65,
-        atsLevel: 'Moyen',
-        atsExplanation: 'Analyse complète disponible',
-        keywordsPresent: cv.analysis?.skills || [],
-        keywordsMissing: cv.analysis?.missingKeywords || [],
-        strengths: cv.analysis?.strengths || ['Profil analysé'],
-        improvements: cv.analysis?.improvements || ['Ajouter des mots-clés'],
-        atsIssues: [],
-        sectionScores: { experience: 70, skills: 75, education: 80, format: 70, keywords: 65 },
-        recommendations: [],
-        optimizedSummary: cv.analysis?.summary || '',
-        quickWins: ['Upload un CV plus détaillé pour une meilleure analyse'],
-      };
+      return aiParseError(res);
     }
 
     // Mettre à jour le CV en base
-    await CV.findByIdAndUpdate(cvId, {
+    await CV.findByIdAndUpdate(cv._id, {
       'analysis.atsScore':         result.atsScore,
       'analysis.missingKeywords':  result.keywordsMissing || [],
       'analysis.strengths':        result.strengths || [],
@@ -153,9 +175,9 @@ ANALYSE DEMANDÉE — Réponds UNIQUEMENT en JSON valide sans backticks:
 // ══════════════════════════════════════════════════════════
 router.post('/scan-with-job', auth, async (req, res) => {
   try {
-    const { cvId, jobTitle, jobDescription, company } = req.body;
-    const cv = await CV.findOne({ _id: cvId, userId: req.user._id });
-    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    const { jobTitle, jobDescription, company } = req.body;
+    const cv = await resolveCV(req, res);
+    if (!cv) return;
 
     console.log(`🎯 Matching CV avec offre: ${jobTitle} chez ${company}`);
 
@@ -184,15 +206,18 @@ Réponds UNIQUEMENT en JSON valide sans backticks:
   "recommendation": "Conseil final court et actionnable"
 }`;
 
-    const response = await groq.chat.completions.create({
-      model: MODEL, temperature: 0.2, max_tokens: 1500,
-      messages: [{ role: 'user', content: prompt }],
-    });
+    let response;
+    try {
+      response = await groq.chat.completions.create({
+        model: MODEL, temperature: 0.2, max_tokens: 1500,
+        messages: [{ role: 'user', content: prompt }],
+      });
+    } catch (e) { return aiProviderError(res, e); }
 
     try {
       res.json(JSON.parse(clean(response.choices[0].message.content)));
     } catch {
-      res.json({ matchingScore: 70, atsScore: 65, verdict: 'Profil compatible', keywordsPresent: [], keywordsMissing: [], strengths: [], gaps: [], recommendation: 'Postule et personnalise ta lettre' });
+      return aiParseError(res);
     }
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -205,12 +230,16 @@ router.post('/chat', auth, async (req, res) => {
     const { question, cvId, history = [] } = req.body;
     if (!question) return res.status(400).json({ error: 'Question manquante' });
 
-    // Récupérer le CV
+    // Récupérer le CV (owned cvId, sinon CV actif)
     let cvContext = '';
+    let cv = null;
     if (cvId) {
-      const cv = await CV.findOne({ _id: cvId, userId: req.user._id });
-      if (cv) {
-        cvContext = `
+      cv = await CV.findOne({ _id: cvId, userId: req.user._id });
+    } else {
+      cv = await CV.findOne({ userId: req.user._id, status: 'active', active: true }).sort({ uploadedAt: -1, createdAt: -1 });
+    }
+    if (cv) {
+      cvContext = `
 CONTEXTE — CV du candidat:
 - Nom: ${req.user.name}
 - Compétences: ${cv.analysis?.skills?.join(', ') || 'Non analysées'}
@@ -222,7 +251,6 @@ CONTEXTE — CV du candidat:
 - Points à améliorer: ${cv.analysis?.improvements?.join(', ') || 'Analyse en cours'}
 - Mots-clés manquants: ${cv.analysis?.missingKeywords?.join(', ') || 'Aucun identifié'}
 - Résumé: ${cv.analysis?.summary || ''}`;
-      }
     }
 
     // Historique conversation
@@ -267,9 +295,9 @@ RÈGLES:
 // ══════════════════════════════════════════════════════════
 router.post('/optimize', auth, async (req, res) => {
   try {
-    const { cvId, jobDescription, jobTitle } = req.body;
-    const cv = await CV.findOne({ _id: cvId, userId: req.user._id });
-    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    const { jobDescription, jobTitle } = req.body;
+    const cv = await resolveCV(req, res);
+    if (!cv) return;
 
     console.log('✨ Optimisation complète du CV...');
 
@@ -295,15 +323,18 @@ Génère une version optimisée. Réponds en JSON uniquement:
   "improvement": "+23 points ATS estimés"
 }`;
 
-    const response = await groq.chat.completions.create({
-      model: MODEL, temperature: 0.3, max_tokens: 1500,
-      messages: [{ role: 'user', content: prompt }],
-    });
+    let response;
+    try {
+      response = await groq.chat.completions.create({
+        model: MODEL, temperature: 0.3, max_tokens: 1500,
+        messages: [{ role: 'user', content: prompt }],
+      });
+    } catch (e) { return aiProviderError(res, e); }
 
     try {
       res.json(JSON.parse(clean(response.choices[0].message.content)));
     } catch {
-      res.json({ optimizedSections: { summary: cv.analysis?.summary || '', skills: cv.analysis?.skills || [], experienceBullets: [], keywordsAdded: [], formattingTips: [] }, beforeScore: cv.analysis?.atsScore || 65, afterScore: 80, improvement: '+15 points estimés' });
+      return aiParseError(res);
     }
   } catch (e) { res.status(500).json({ error: e.message }); }
 });

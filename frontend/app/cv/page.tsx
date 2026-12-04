@@ -78,6 +78,21 @@ export default function CVPage() {
   const [jobDesc, setJobDesc]     = useState('');
   const [showJobInput, setShowJobInput] = useState(false);
   const [error, setError]         = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const r = await api.get('/api/cv/my');
+        if (cancelled) return;
+        const d = r.data;
+        if (d && (d._id || d.cvId)) setCv({ ...d, cvId: d.cvId || d._id });
+      } catch (e: any) {
+        if (e?.response?.status === 409) { if (!cancelled) setCv(null); }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, []);
   const [tab, setTab]             = useState<'overview'|'details'|'optimize'>('overview');
 
   const [chatOpen, setChatOpen]   = useState(false);
@@ -89,8 +104,28 @@ export default function CVPage() {
 
   useEffect(() => { if (chatRef.current) chatRef.current.scrollTop = chatRef.current.scrollHeight; }, [messages, chatOpen]);
 
+  useEffect(() => {
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('onboarding')) {
+      setError('Bienvenue ! Uploade ton CV pour activer la recherche d\'offres, l\'ATS et les candidatures.');
+    }
+  }, []);
+
   const uploadCV = async (file: File) => {
-    setUploading(true); setError(''); setScan(null);
+    setError('');
+    const name = file.name.toLowerCase();
+    if (!name.endsWith('.pdf') && !name.endsWith('.docx')) {
+      setError('Format non supporté — choisis un fichier PDF ou DOCX.');
+      return;
+    }
+    if (file.size === 0) {
+      setError('Fichier vide — choisis un CV valide.');
+      return;
+    }
+    if (file.size > 20 * 1024 * 1024) {
+      setError('Fichier trop volumineux — max 20 Mo.');
+      return;
+    }
+    setUploading(true); setScan(null);
     const fd = new FormData(); fd.append('cv', file);
     try {
       const res = await api.post('/api/cv/upload', fd);
@@ -155,7 +190,7 @@ export default function CVPage() {
           </div>
         </nav>
 
-        <div style={{ maxWidth:1000, margin:'0 auto', padding:'32px 20px' }}>
+        <div className="page-container" style={{ maxWidth:1000, margin:'0 auto', padding:'32px 20px' }}>
           <div style={{ marginBottom:24 }}>
             <h1 style={{ fontSize:28, marginBottom:4 }}>Mon CV <span className="gradient-text">IA</span></h1>
             <p style={{ color:'var(--muted)', fontSize:13 }}>Score ATS · Scanner · Recommandations · Assistant IA</p>
@@ -172,10 +207,10 @@ export default function CVPage() {
                 Le <strong style={{ color:'var(--green)' }}>Resume Agent IA</strong> analyse ton CV, calcule ton score ATS, détecte tes compétences et te donne des recommandations personnalisées pour être sélectionné.
               </p>
               <button className="btn btn-primary" onClick={()=>fileRef.current?.click()} style={{ padding:'12px 36px', fontSize:15 }}>
-                📂 Choisir mon CV (PDF)
+                📂 Choisir mon CV (PDF, DOCX)
               </button>
-              <p style={{ color:'var(--muted)', fontSize:11, marginTop:12 }}>PDF uniquement · max 5 MB</p>
-              <input ref={fileRef} type="file" accept=".pdf" style={{ display:'none' }} onChange={e=>e.target.files?.[0]&&uploadCV(e.target.files[0])}/>
+              <p style={{ color:'var(--muted)', fontSize:11, marginTop:12 }}>PDF, DOCX · max 20 Mo</p>
+              <input ref={fileRef} type="file" accept=".pdf,.docx" style={{ display:'none' }} onChange={e=>{const f=e.target.files?.[0]; if(f) uploadCV(f); e.target.value='';}}/>
             </div>
           )}
 
@@ -210,7 +245,7 @@ export default function CVPage() {
                     {scanning ? '🔍 Analyse en cours...' : '🔍 Scanner & Optimiser'}
                   </button>
                 </div>
-                <input ref={fileRef} type="file" accept=".pdf" style={{ display:'none' }} onChange={e=>e.target.files?.[0]&&uploadCV(e.target.files[0])}/>
+                <input ref={fileRef} type="file" accept=".pdf,.docx" style={{ display:'none' }} onChange={e=>{const f=e.target.files?.[0]; if(f) uploadCV(f); e.target.value='';}}/>
               </div>
 
               {/* Job description input */}
@@ -458,7 +493,7 @@ export default function CVPage() {
 
         {/* ─── CHAT PANEL ─── */}
         {chatOpen && cv && (
-          <div className="sc" style={{ position:'fixed', bottom:100, right:28, width:370, height:510, background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:16, display:'flex', flexDirection:'column', boxShadow:'0 24px 64px rgba(0,0,0,.55)', zIndex:199, overflow:'hidden' }}>
+          <div className="chat-panel sc" style={{ position:'fixed', bottom:100, right:28, width:370, height:510, background:'var(--bg2)', border:'1px solid var(--border)', borderRadius:16, display:'flex', flexDirection:'column', boxShadow:'0 24px 64px rgba(0,0,0,.55)', zIndex:199, overflow:'hidden' }}>
 
             {/* Header */}
             <div style={{ padding:'14px 18px', borderBottom:'1px solid var(--border)', background:'var(--bg3)', display:'flex', alignItems:'center', gap:10 }}>

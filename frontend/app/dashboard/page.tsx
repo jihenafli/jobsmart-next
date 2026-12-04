@@ -1,5 +1,5 @@
 'use client';
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAuth } from '../../lib/auth';
@@ -53,6 +53,55 @@ export default function Dashboard() {
   const [history, setHistory]         = useState<any[]>([]);
   const [error, setError]             = useState('');
   const [activeAgents, setActiveAgents] = useState<string[]>([]);
+  const [cvInfo, setCvInfo]       = useState<any>(null);
+  const [cvVersions, setCvVersions] = useState<any[]>([]);
+  const [menuOpen, setMenuOpen]   = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenuOpen(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+
+  const loadCv = async () => {
+    try {
+      const r = await api.get('/api/cv/my');
+      setCvInfo(r.data);
+      const v = await api.get('/api/cv/versions');
+      setCvVersions(v.data || []);
+    } catch { setCvInfo(null); setCvVersions([]); }
+  };
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await api.get('/api/cv/my');
+        setCvInfo(r.data);
+        const v = await api.get('/api/cv/versions');
+        setCvVersions(v.data || []);
+      } catch (e:any) {
+        if (e.response?.status === 409) window.location.href = '/cv?onboarding=1';
+      }
+    })();
+  }, []);
+
+  const downloadCv = async (cv:any) => {
+    try {
+      const r = await api.get(`/api/cv/${cv._id}/download`, { responseType:'blob' });
+      const url = URL.createObjectURL(r.data);
+      const a = document.createElement('a'); a.href = url; a.download = cv.originalName || 'cv';
+      a.click(); URL.revokeObjectURL(url);
+    } catch { setError('Erreur téléchargement'); }
+  };
+  const activateCv = async (id:string) => {
+    try { await api.post(`/api/cv/${id}/activate`); await loadCv(); }
+    catch (e:any) { setError(e.response?.data?.error || 'Erreur activation'); }
+  };
+  const deleteCv = async (id:string) => {
+    try { await api.delete(`/api/cv/${id}`); await loadCv(); }
+    catch (e:any) { setError(e.response?.data?.error || 'Erreur suppression'); }
+  };
 
   const withAgent = async (agents: string[], fn: ()=>Promise<void>) => {
     setActiveAgents(agents);
@@ -63,7 +112,7 @@ export default function Dashboard() {
     setCvLoading(true); setError('');
     const fd = new FormData(); fd.append('cv', file);
     await withAgent(['Resume Agent'], async () => {
-      try { const res = await api.post('/api/cv/upload', fd); setCv(res.data); }
+      try { const res = await api.post('/api/cv/upload', fd); setCv(res.data); await loadCv(); }
       catch (e:any) { setError(e.response?.data?.error || 'Erreur upload CV'); }
       finally { setCvLoading(false); }
     });
@@ -114,17 +163,18 @@ export default function Dashboard() {
     <div style={{ minHeight:'100vh', background:'var(--bg)' }}>
 
       {/* Navbar */}
-      <nav style={{ background:'var(--bg2)', borderBottom:'1px solid var(--border)', padding:'0 24px', height:56, display:'flex', alignItems:'center', justifyContent:'space-between', position:'sticky', top:0, zIndex:100 }}>
+      <nav className="top-nav" style={{ background:'var(--bg2)', borderBottom:'1px solid var(--border)', padding:'0 24px', height:56, display:'flex', alignItems:'center', justifyContent:'space-between', position:'sticky', top:0, zIndex:100 }}>
+        <button type="button" className="mobile-menu-btn" aria-label="Ouvrir le menu" aria-expanded={menuOpen} aria-controls="mobile-drawer" onClick={() => setMenuOpen(o => !o)}>☰</button>
         <div style={{ display:'flex', alignItems:'center', gap:10 }}>
           <div style={{ width:8, height:8, borderRadius:'50%', background:'var(--green)', boxShadow:'0 0 8px var(--green)' }}/>
           <span style={{ fontFamily:'Syne', fontWeight:800, fontSize:16 }}>JobSmart AI</span>
         </div>
-        <div style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
+        <div className="nav-links" style={{ display:'flex', gap:6, flexWrap:'wrap' }}>
           {['Resume Agent','Hunter Agent','Apply Agent','Email Agent'].map(a=>(
             <AgentBadge key={a} name={a} active={activeAgents.includes(a)}/>
           ))}
         </div>
-        <div style={{ display:'flex', alignItems:'center', gap:12 }}>
+        <div className="nav-links" style={{ display:'flex', alignItems:'center', gap:12 }}>
           <div style={{ display:'flex', gap:8 }}>
             <Link href="/cv" className="btn" style={{ fontSize:11, padding:'5px 10px' }}>📄 CV</Link>
             <Link href="/interview" className="btn" style={{ fontSize:11, padding:'5px 10px' }}>🎤 Interview</Link>
@@ -133,8 +183,55 @@ export default function Dashboard() {
           <button className="btn" style={{ fontSize:11, padding:'5px 10px' }} onClick={logout}>Déco</button>
         </div>
       </nav>
+      {menuOpen && (
+        <>
+          <div className="drawer-overlay" aria-hidden="true" onClick={() => setMenuOpen(false)} />
+          <div id="mobile-drawer" className="mobile-drawer" role="dialog" aria-modal="true" aria-label="Menu de navigation">
+            <Link href="/dashboard" onClick={() => setMenuOpen(false)}>🏠 Tableau de bord</Link>
+            <Link href="/cv" onClick={() => setMenuOpen(false)}>📄 CV</Link>
+            <Link href="/interview" onClick={() => setMenuOpen(false)}>🎤 Interview</Link>
+            <button type="button" className="btn" onClick={() => { setMenuOpen(false); logout(); }}>Déco</button>
+          </div>
+        </>
+      )}
 
-      <div style={{ maxWidth:840, margin:'0 auto', padding:'28px 20px' }}>
+      <div className="page-container" style={{ maxWidth:840, margin:'0 auto', padding:'28px 20px' }}>
+
+        {/* ─── CV MANAGEMENT ─── */}
+        <div className="glass" style={{ padding:'16px 18px', marginBottom:16 }}>
+          <div style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:12, flexWrap:'wrap' }}>
+            <div style={{ minWidth:0 }}>
+              <p style={{ fontWeight:600, fontSize:14 }}>📄 CV actif</p>
+              {cvInfo ? (
+                <>
+                  <p style={{ fontSize:12, color:'var(--muted)', marginTop:2 }}>{cvInfo.originalName} · {cvInfo.fileType?.toUpperCase()} · {new Date(cvInfo.uploadedAt || cvInfo.createdAt).toLocaleDateString('fr-FR')}</p>
+                  <p style={{ fontSize:11, color:'var(--green)', marginTop:2 }}>Statut : {cvInfo.status} · {cvInfo.analysis?.skills?.length || 0} compétences · {cvInfo.analysis?.experience}</p>
+                </>
+              ) : <p style={{ fontSize:12, color:'var(--muted)', marginTop:2 }}>Aucun CV actif — upload requis pour activer les fonctionnalités.</p>}
+            </div>
+            <div style={{ display:'flex', gap:8, flexWrap:'wrap' }}>
+              <button className="btn" style={{ fontSize:11, padding:'6px 12px' }} onClick={()=>fileRef.current?.click()}>🔄 {cvInfo ? 'Remplacer' : 'Uploader'}</button>
+              {cvInfo?.fileId && <button className="btn" style={{ fontSize:11, padding:'6px 12px' }} onClick={()=>downloadCv(cvInfo)}>⬇ Télécharger</button>}
+              <input ref={fileRef} type="file" accept=".pdf,.docx" style={{ display:'none' }} onChange={e=>{const f=e.target.files?.[0]; if(f) uploadCV(f); e.target.value='';}}/>
+            </div>
+          </div>
+          {cvVersions.length > 1 && (
+            <details style={{ marginTop:10 }}>
+              <summary style={{ fontSize:12, color:'var(--muted)', cursor:'pointer' }}>Versions précédentes ({cvVersions.length})</summary>
+              <div style={{ display:'flex', flexDirection:'column', gap:6, marginTop:8 }}>
+                {cvVersions.map((v:any)=>(
+                  <div key={v._id} style={{ display:'flex', justifyContent:'space-between', alignItems:'center', gap:8, fontSize:12, color:'var(--muted)' }}>
+                    <span>{v.originalName} · {v.status}{v.active ? ' · Actif' : ''}</span>
+                    <span style={{ display:'flex', gap:6 }}>
+                      {v.status==='active' && !v.active && <button className="btn" style={{ fontSize:10, padding:'3px 8px' }} onClick={()=>activateCv(v._id)}>Activer</button>}
+                      <button className="btn" style={{ fontSize:10, padding:'3px 8px' }} onClick={()=>deleteCv(v._id)}>Supprimer</button>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
 
         {/* Steps */}
         <div style={{ display:'flex', marginBottom:24, background:'var(--bg2)', borderRadius:12, border:'1px solid var(--border)', overflow:'hidden' }}>
@@ -318,7 +415,7 @@ export default function Dashboard() {
             )}
             <div style={{ display:'flex', flexDirection:'column', gap:12 }}>
               {jobs.map((job,i)=>(
-                <div key={i} className="glass" style={{ padding:'18px 20px', display:'flex', gap:14, alignItems:'flex-start', border:'1px solid var(--border)', borderRadius:12, transition:'border-color .2s' }}
+                <div key={i} className="job-card glass" style={{ padding:'18px 20px', display:'flex', gap:14, alignItems:'flex-start', border:'1px solid var(--border)', borderRadius:12, transition:'border-color .2s' }}
                   onMouseOver={e=>(e.currentTarget as HTMLElement).style.borderColor='var(--border2)'}
                   onMouseOut={e=>(e.currentTarget as HTMLElement).style.borderColor='var(--border)'}>
                   <div style={{ width:46, height:46, borderRadius:10, background:'var(--bg3)', border:'1px solid var(--border)', display:'flex', alignItems:'center', justifyContent:'center', fontWeight:800, fontSize:13, color:'var(--blue)', flexShrink:0 }}>
@@ -341,9 +438,23 @@ export default function Dashboard() {
                       )}
                     </div>
                     {job.matchReasons?.[0]&&<p style={{ fontSize:12, color:'var(--muted)', marginTop:8 }}>✓ {job.matchReasons[0]}</p>}
+                    {job.matchDetails?.breakdown?.length>0 && (
+                      <details style={{ marginTop:8 }}>
+                        <summary style={{ fontSize:12, color:'var(--green)', cursor:'pointer' }}>Détail du matching</summary>
+                        <div style={{ display:'flex', flexDirection:'column', gap:4, marginTop:6 }}>
+                          {job.matchDetails.breakdown.filter((b:any)=>b.available).map((b:any)=>(
+                            <div key={b.key} style={{ display:'flex', justifyContent:'space-between', gap:12, fontSize:11, color:'var(--muted)' }}>
+                              <span>{b.label}</span><span style={{ fontWeight:600 }}>{b.score}%</span>
+                            </div>
+                          ))}
+                          {job.matchDetails.matchedSkills?.length>0 && <p style={{ fontSize:11, color:'var(--green)' }}>✓ {job.matchDetails.matchedSkills.slice(0,5).join(', ')}</p>}
+                          {job.matchDetails.gaps?.[0] && <p style={{ fontSize:11, color:'var(--amber)' }}>→ {job.matchDetails.gaps[0]}</p>}
+                        </div>
+                      </details>
+                    )}
                     {job.url&&<a href={job.url} target="_blank" rel="noreferrer" style={{ fontSize:12, color:'var(--green)', textDecoration:'none', display:'inline-block', marginTop:8 }}>Voir l'offre →</a>}
                   </div>
-                  <div style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10, flexShrink:0 }}>
+                  <div className="score-col" style={{ display:'flex', flexDirection:'column', alignItems:'center', gap:10, flexShrink:0 }}>
                     <ScoreRing score={job.matchScore}/>
                     <button className="btn btn-primary" style={{ fontSize:11, padding:'7px 14px' }} onClick={()=>generateLetter(job)}>Postuler →</button>
                   </div>

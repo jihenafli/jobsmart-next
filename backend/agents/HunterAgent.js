@@ -90,8 +90,8 @@ class HunterAgent {
   // L'IA n'est acceptée que si score numérique valide dans [0,100]; sinon on
   // retombe sur le score déterministe. Aucun score IA fabriqué en cas d'échec.
   async scoreMatch(cvAnalysis, job) {
-    const { deterministicScore, clamp } = require('./matchScore');
-    const det = deterministicScore(cvAnalysis, job);
+    const { scoreMatchDeterministic, clamp } = require('./matchScore');
+    const det = scoreMatchDeterministic(cvAnalysis, job);
 
     let aiScore = null;
     let aiReasons = [];
@@ -105,7 +105,7 @@ Profil: ${cvAnalysis.skills?.slice(0,8).join(',')} | ${cvAnalysis.experience} | 
 Offre: ${job.title} - ${job.description?.slice(0,300)}
 
 JSON: {"score":85,"reasons":["raison"],"missing":["manque"]}` }],
-      });
+      }, { timeout: 15000 });
       const parsed = JSON.parse(clean(res.choices[0].message.content));
       const s = parsed && parsed.score;
       if (typeof s === 'number' && isFinite(s) && s >= 0 && s <= 100) {
@@ -119,13 +119,24 @@ JSON: {"score":85,"reasons":["raison"],"missing":["manque"]}` }],
       console.warn(`⚠️ scoreMatch: échec IA (${e.message}), fallback déterministe`);
     }
 
-    const finalScore = aiScore === null ? det : clamp(0.6 * det + 0.4 * aiScore);
+    const finalScore = aiScore === null ? det.score : clamp(0.6 * det.score + 0.4 * aiScore);
     return {
       score: finalScore,
-      deterministicScore: det,
+      deterministicScore: det.score,
       aiScore,
       reasons: aiReasons,
       missing: aiMissing,
+      breakdown: det.breakdown,
+      matchedSkills: det.matchedSkills,
+      missingRequiredSkills: det.missingRequiredSkills,
+      matchedPreferredSkills: det.matchedPreferredSkills,
+      experienceAssessment: det.experienceAssessment,
+      educationAssessment: det.educationAssessment,
+      locationAssessment: det.locationAssessment,
+      languageAssessment: det.languageAssessment,
+      strengths: det.strengths,
+      gaps: det.gaps,
+      recommendation: det.recommendation,
     };
   }
 

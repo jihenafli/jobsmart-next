@@ -5,7 +5,13 @@ const CVSchema = new mongoose.Schema({
   userId:       { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true },
   originalName: String,
   rawText:      String,
-  pdfBuffer:    Buffer,   // ✅ PDF original stocké en binaire
+  pdfBuffer:    Buffer,   // legacy inline buffer (pre-GridFS uploads)
+  fileId:       { type: mongoose.Schema.Types.ObjectId }, // GridFS file reference
+  fileType:     { type: String, enum: ['pdf', 'docx', ''], default: '' },
+  fileSize:     { type: Number, default: 0 },
+  status:       { type: String, enum: ['processing', 'active', 'failed'], default: 'processing' },
+  active:       { type: Boolean, default: false },
+  uploadedAt:   { type: Date, default: Date.now },
   analysis: {
     skills:          { type: [String], default: [] },
     experience:      { type: String, enum: ['junior', 'mid-level', 'senior', ''], default: '' },
@@ -20,6 +26,9 @@ const CVSchema = new mongoose.Schema({
   },
   createdAt: { type: Date, default: Date.now },
 });
+
+CVSchema.index({ userId: 1, active: 1 });
+CVSchema.index({ userId: 1, uploadedAt: -1 });
 
 // Application Model
 const AppSchema = new mongoose.Schema({

@@ -66,16 +66,28 @@ app.use('/api/applications', appRouter);
 app.use('/api/payments',     payRouter);
 app.use('/api/cv',    require('./routes/cv-advanced')); // scan, chat, optimize
 
-app.get('/api/health', (req, res) => res.json({ status: 'OK', version: '4.0.0', agents: ['Resume', 'Hunter', 'Apply', 'Email', 'Coach', 'Analytics'] }));
+app.get('/api/health', (req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  res.status(connected ? 200 : 503).json({
+    status: connected ? 'OK' : 'DEGRADED',
+    version: '4.0.0',
+    database: connected ? 'connected' : 'disconnected',
+    agents: ['Resume', 'Hunter', 'Apply', 'Email', 'Coach', 'Analytics'],
+  });
+});
 
 
 // ── MongoDB ──
-mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/jobsmart')
-  .then(() => console.log('✅ MongoDB connecté'))
-  .catch(err => console.error('❌ MongoDB:', err.message));
+if (require.main === module) {
+  mongoose.connect(process.env.MONGODB_URI || 'mongodb://localhost:27017/jobsmart')
+    .then(() => console.log('✅ MongoDB connecté'))
+    .catch(err => console.error('❌ MongoDB:', err.message));
 
-const PORT = process.env.PORT || 5000;
-server.listen(PORT, () => console.log(`🚀 JobSmart AI OS v4 — Port ${PORT}`));
+  const PORT = process.env.PORT || 5000;
+  server.listen(PORT, () => console.log(`🚀 JobSmart AI OS v4 — Port ${PORT}`));
+}
+
+module.exports = { app, server };
 
 // require('dotenv').config();
 // const express   = require('express');

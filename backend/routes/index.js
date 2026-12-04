@@ -4,8 +4,11 @@
 
 const express  = require('express');
 const multer   = require('multer');
-const pdfParse = require('pdf-parse');
 const jwt      = require('jsonwebtoken');
+const mongoose = require('mongoose');
+const { extractText, ExtractError, MIME, MAX_SIZE_BYTES } = require('../services/fileExtract');
+const cvStore = require('../services/cvStore');
+const cvPolicy = require('../services/cvPolicy');
 
 const User = require('../models/User');
 const { CV, Application } = require('../models/models');
@@ -60,13 +63,27 @@ const fmt = u => ({
 
 const upload = multer({
   storage: multer.memoryStorage(),
-  limits: { fileSize: 20 * 1024 * 1024 },
-  fileFilter: (req, file, cb) =>
-    file.mimetype === 'application/pdf'
-      ? cb(null, true)
-      : cb(new Error('PDF uniquement'))
+  limits: { fileSize: MAX_SIZE_BYTES },
+  fileFilter: (req, file, cb) => {
+    const ext = String(file.originalname || '').toLowerCase();
+    const okExt = ext.endsWith('.pdf') || ext.endsWith('.docx');
+    const okMime = [MIME.PDF, MIME.DOCX, MIME.OCTET].includes(file.mimetype);
+    if (okExt && okMime) return cb(null, true);
+    return cb(new ExtractError('UNSUPPORTED_TYPE', 'Format non supporté (PDF ou DOCX uniquement)'));
+  }
 });
 
+
+// Run CV state changes in a transaction when the deployment supports it.
+// This prevents concurrent activations from leaving multiple active CVs.
+async function runInCVTransaction(work) {
+  const session = await mongoose.startSession();
+  try {
+    return await session.withTransaction(work);
+  } finally {
+    await session.endSession();
+  }
+}
 
 // ============================================
 // ROUTERS
@@ -132,37 +149,166 @@ cvRouter.post('/upload', auth, upload.single('cv'), async (req, res) => {
   try {
     if (!req.file)
       return res.status(400).json({ error: 'Aucun fichier' });
-    const { text } = await pdfParse(req.file.buffer);
-    if (!text || text.trim().length < 30)
-      return res.status(400).json({ error: 'CV illisible' });
-    const analysis = await ResumeAgent.analyze(text);
-    const cv = await CV.create({
-      userId:       req.user._id,
-      originalName: req.file.originalname,
-      rawText:      text,
-      pdfBuffer:    req.file.buffer,
-      analysis
+    let text;
+    try {
+      ({ text } = await extractText({
+        buffer: req.file.buffer,
+        mimetype: req.file.mimetype,
+        originalname: req.file.originalname,
+      }));
+    } catch (e) {
+      if (e instanceof ExtractError) return res.status(400).json({ error: e.message });
+      throw e;
+    }
+
+    const fileType = cvPolicy.fileTypeOf(req.file.originalname);
+
+    // Analysis must succeed BEFORE the CV becomes active.
+    let analysis;
+    try {
+      analysis = await ResumeAgent.analyze(text);
+    } catch (e) {
+      // Record a failed version for history; never activates it.
+      try {
+        await CV.create({
+          userId: req.user._id, originalName: req.file.originalname, rawText: text,
+          fileType, fileSize: req.file.size, status: 'failed', active: false, uploadedAt: new Date(),
+        });
+      } catch { /* history is best-effort */ }
+      return res.status(422).json({ error: 'Analyse du CV échouée', code: 'CV_ANALYSIS_FAILED' });
+    }
+
+    // Persist the original file in GridFS.
+    let fileId;
+    try {
+      fileId = await cvStore.putFile({
+        buffer: req.file.buffer,
+        filename: req.file.originalname,
+        contentType: req.file.mimetype,
+        metadata: { userId: String(req.user._id) },
+      });
+    } catch (e) {
+      return res.status(507).json({ error: 'Stockage indisponible', code: 'STORAGE_FAILED' });
+    }
+
+    // Activate the new version; previous versions are kept but deactivated.
+    const cv = await runInCVTransaction(async (session) => {
+      await CV.updateMany({ userId: req.user._id, active: true }, { active: false }, { session });
+      return CV.create({
+        userId:       req.user._id,
+        originalName: req.file.originalname,
+        rawText:      text,
+        fileId,
+        fileType,
+        fileSize:     req.file.size,
+        status:       'active',
+        active:       true,
+        uploadedAt:   new Date(),
+        analysis,
+      }, { session });
     });
+
     const io = req.app.get('io');
     if (io) io.to(req.user._id.toString()).emit('agent:done', {
       agent: 'Resume Agent', message: 'CV analysé'
     });
-    res.json({ cvId: cv._id, analysis });
+    res.json({ cvId: cv._id, analysis, status: cv.status });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
+// Active CV for the authenticated user (409 CV_REQUIRED when none).
+async function activeCVOrFail(req, res) {
+  const cv = await CV.findOne({ userId: req.user._id, status: 'active', active: true })
+    .sort({ uploadedAt: -1, createdAt: -1 });
+  if (!cv) {
+    res.status(409).json({ error: 'Aucun CV actif. Uploadez votre CV pour activer cette fonctionnalité.', code: 'CV_REQUIRED' });
+    return null;
+  }
+  return cv;
+}
+
 cvRouter.get('/my', auth, async (req, res) => {
   try {
-    const cv = await CV.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
-    if (!cv) return res.status(404).json({ error: 'Aucun CV' });
+    const cv = await activeCVOrFail(req, res);
+    if (!cv) return;
     res.json(cv);
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
 });
 
+// List all CV versions (metadata only, never file bytes).
+cvRouter.get('/versions', auth, async (req, res) => {
+  try {
+    const versions = await CV.find({ userId: req.user._id })
+      .select('originalName fileType fileSize status active uploadedAt createdAt')
+      .sort({ uploadedAt: -1, createdAt: -1 });
+    res.json(versions);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Download an owned CV's original file (never public).
+cvRouter.get('/:id/download', auth, async (req, res) => {
+  try {
+    const cv = await CV.findOne({ _id: req.params.id, userId: req.user._id });
+    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    if (!cv.fileId) return res.status(404).json({ error: 'Fichier indisponible' });
+    const safe = String(cv.originalName || 'cv').replace(/[^a-zA-Z0-9._-]/g, '_');
+    res.setHeader('Content-Type', cv.fileType === 'pdf' ? MIME.PDF : MIME.DOCX);
+    res.setHeader('Content-Disposition', `attachment; filename="${safe}"`);
+    cvStore.openDownloadStream(cv.fileId).on('error', () => res.status(500).end()).pipe(res);
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Set a successfully processed, owned CV as active.
+cvRouter.post('/:id/activate', auth, async (req, res) => {
+  try {
+    const cv = await CV.findOne({ _id: req.params.id, userId: req.user._id });
+    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    if (!cvPolicy.isUsable(cv)) return res.status(409).json({ error: 'CV non exploitable', code: 'CV_NOT_READY' });
+    await runInCVTransaction(async (session) => {
+      await CV.updateMany({ userId: req.user._id, active: true }, { active: false }, { session });
+      await CV.findByIdAndUpdate(cv._id, { active: true }, { session });
+    });
+    cv.active = true;
+    res.json({ cvId: cv._id, status: cv.status });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Delete an owned CV version (file + metadata). Never auto-deletes others.
+cvRouter.delete('/:id', auth, async (req, res) => {
+  try {
+    const cv = await CV.findOne({ _id: req.params.id, userId: req.user._id });
+    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    if (cv.fileId) {
+      try {
+        await cvStore.deleteFile(cv.fileId);
+      } catch {
+        return res.status(500).json({ error: 'Suppression du fichier impossible', code: 'STORAGE_DELETE_FAILED' });
+      }
+    }
+    await cv.deleteOne();
+    res.json({ deleted: true });
+  } catch (e) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+
+// Map multer/extraction errors to JSON responses (never leak HTML/stack).
+cvRouter.use((err, req, res, next) => {
+  if (err instanceof ExtractError) return res.status(400).json({ error: err.message });
+  if (err && err.code === 'LIMIT_FILE_SIZE') return res.status(413).json({ error: 'Fichier trop volumineux (max 20 Mo)' });
+  next(err);
+});
 
 // ============================================
 // JOB SEARCH
@@ -170,8 +316,8 @@ cvRouter.get('/my', auth, async (req, res) => {
 
 jobsRouter.post('/search', auth, async (req, res) => {
   try {
-    const cv = await CV.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
-    if (!cv) return res.status(404).json({ error: "Upload ton CV d'abord" });
+    const cv = await activeCVOrFail(req, res);
+    if (!cv) return;
 
     const jobTitles = cv.analysis?.jobTitles?.slice(0, 3) || ['Développeur'];
 
@@ -185,7 +331,7 @@ jobsRouter.post('/search', auth, async (req, res) => {
     const scored = await Promise.all(
       rawJobs.map(async job => {
         const match = await HunterAgent.scoreMatch(cv.analysis, job);
-        return { ...job, matchScore: match.score ?? 60 };
+        return { ...job, matchScore: match.score ?? 60, matchDetails: match };
       })
     );
 
@@ -206,8 +352,8 @@ jobsRouter.post('/search', auth, async (req, res) => {
 
 appRouter.post('/generate', auth, async (req, res) => {
   try {
-    const cv = await CV.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
-    if (!cv) return res.status(404).json({ error: 'CV introuvable' });
+    const cv = await activeCVOrFail(req, res);
+    if (!cv) return;
     const coverLetter = await ApplyAgent.generateLetter(cv.analysis, req.body.job);
     res.json({ coverLetter });
   } catch (e) {
@@ -240,7 +386,9 @@ appRouter.post('/send', auth, async (req, res) => {
       return res.status(400).json({ error: 'Aucun destinataire valide fourni' });
     }
 
-    const cv = await CV.findOne({ userId: user._id }).sort({ createdAt: -1 });
+    const cv = await activeCVOrFail(req, res);
+    if (!cv) return;
+    const cvBuffer = cv.fileId ? await cvStore.readFile(cv.fileId) : (cv.pdfBuffer || null);
 
     if (to) {
       await EmailAgent.sendApplication({
@@ -250,8 +398,8 @@ appRouter.post('/send', auth, async (req, res) => {
         jobTitle:       job.title,
         company:        job.company,
         coverLetter,
-        cvBuffer:   cv?.pdfBuffer || null,
-        cvFileName: cv?.originalName || `CV_${user.name.replace(/\s+/g, '_')}.pdf`,
+        cvBuffer,
+        cvFileName: cv.originalName || `CV_${user.name.replace(/\s+/g, '_')}.pdf`,
       });
     }
 
@@ -297,7 +445,8 @@ appRouter.get('/', auth, async (req, res) => {
 
 appRouter.post('/coach', auth, async (req, res) => {
   try {
-    const cv   = await CV.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
+    const cv   = await activeCVOrFail(req, res);
+    if (!cv) return;
     const apps = await Application.find({ userId: req.user._id });
     const plan     = await CoachAgent.generateCareerPlan(cv?.analysis || {}, req.body.targetRole);
     const insights = await CoachAgent.analyzeApplications(apps);
@@ -314,7 +463,8 @@ appRouter.post('/coach', auth, async (req, res) => {
 
 appRouter.post('/interview/questions', auth, async (req, res) => {
   try {
-    const cv = await CV.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
+    const cv = await activeCVOrFail(req, res);
+    if (!cv) return;
     const questions = await InterviewAgent.generateQuestions(
       cv?.analysis || {}, req.body.job, req.body.type
     );
@@ -327,7 +477,8 @@ appRouter.post('/interview/questions', auth, async (req, res) => {
 appRouter.post('/interview/evaluate', auth, async (req, res) => {
   try {
     const { question, answer } = req.body;
-    const cv = await CV.findOne({ userId: req.user._id }).sort({ createdAt: -1 });
+    const cv = await activeCVOrFail(req, res);
+    if (!cv) return;
     const evaluation = await InterviewAgent.evaluateAnswer(
       question, answer, cv?.analysis || {}
     );

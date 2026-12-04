@@ -266,35 +266,7 @@ export default function CVBuilderPage() {
     setCvHtml(doRender(d, style));
     setGenerated(true);
 
-    try {
-      const expText = d.exps.map(e =>
-        `- ${e.role} chez ${e.co} (${e.period}, ${e.location})\n${e.bullets.map(b=>'  • '+b).join('\n')}`
-      ).join('\n\n');
-
-      const res = await fetch('/api/cv/generate', {
-        method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({
-          prompt: `Style: ${style}. Améliore ce CV. Nom: ${d.prenom} ${d.nom}. Titre: ${d.titre}. Résumé: ${d.summary}. Exps:\n${expText||'Aucune'}. Formations: ${d.edus.map(e=>`${e.degree} ${e.school} ${e.period}`).join('; ')||'Aucune'}. Skills: ${d.skills.join(', ')||'Aucune'}. Langues: ${d.langs.map(l=>l.name+' '+l.level).join(', ')||'Aucune'}. RÈGLES: JSON uniquement, améliore résumé si vide, améliore bullets. {"prenom":"","nom":"","titre":"","email":"","tel":"","ville":"","linkedin":"","github":"","summary":"","exps":[{"role":"","co":"","period":"","location":"","bullets":[""]}],"edus":[{"degree":"","school":"","period":"","detail":""}],"skills":[""],"langs":[{"name":"","level":""}]}`,
-          template: style,
-        }),
-      });
-      if (res.ok) {
-        const { cv } = await res.json();
-        if (cv?.summary) {
-          if (!summary && cv.summary) setSummary(cv.summary);
-          const enhanced: CVData = {
-            prenom: cv.prenom||d.prenom, nom: cv.nom||d.nom, titre: cv.titre||d.titre,
-            email: cv.email||d.email, tel: cv.tel||d.tel, ville: cv.ville||d.ville,
-            linkedin: cv.linkedin||d.linkedin, github: cv.github||d.github,
-            summary: cv.summary||d.summary, photo: d.photo,
-            exps:  (cv.exps||d.exps).map((e: { bullets: string | string[] } & Omit<CVData['exps'][0], 'bullets'>) => ({ ...e, bullets: Array.isArray(e.bullets)?e.bullets:[e.bullets] })),
-            edus:  cv.edus||d.edus, skills: cv.skills||d.skills, langs: cv.langs||d.langs,
-          };
-          setCvHtml(doRender(enhanced, style));
-        }
-      }
-    } catch { /* keep immediate render */ }
-    finally { setLoading(false); }
+    setLoading(false);
   };
 
   const changeStyle = (s: Style) => {
@@ -328,72 +300,30 @@ export default function CVBuilderPage() {
     setChatMsgs(p => [...p, { role:'user', text:msg }]);
     setChatLoading(true);
 
-    const d = getData();
-
-    // Contexte complet du CV pour l'IA
-    const expLines = d.exps.filter(e=>e.role).map(e =>
-      `  - ${e.role} chez ${e.co} (${e.period}${e.location?', '+e.location:''})${e.bullets.length?'\n    Réalisations: '+e.bullets.slice(0,3).join(' | '):''}`
-    ).join('\n');
-    const eduLines = d.edus.filter(e=>e.degree).map(e =>
-      `  - ${e.degree} — ${e.school} (${e.period})${e.detail?' · '+e.detail:''}`
-    ).join('\n');
-    const context = [
-      `Style CV: ${style==='fr'?'France (classique 2 colonnes)':style==='ca'?'Canada/Québec (moderne 1 colonne)':'UK/Anglais (élégant)'}`,
-      `Nom complet: ${d.prenom} ${d.nom}`,
-      `Titre / Poste visé: ${d.titre||'(non renseigné)'}`,
-      `Ville: ${d.ville||'(non renseignée)'}`,
-      `Résumé actuel: ${d.summary||'(vide — à rédiger)'}`,
-      expLines ? `Expériences:\n${expLines}` : 'Expériences: (aucune saisie)',
-      eduLines ? `Formations:\n${eduLines}` : 'Formations: (aucune saisie)',
-      d.skills.length ? `Compétences: ${d.skills.join(', ')}` : 'Compétences: (aucune)',
-      d.langs.filter(l=>l.name).length
-        ? `Langues: ${d.langs.filter(l=>l.name).map(l=>l.name+' ('+l.level+')').join(', ')}`
-        : '',
-    ].filter(Boolean).join('\n');
+    const history = [...chatMsgs, { role: 'user' as const, text: msg }]
+      .slice(-6)
+      .map(m => ({ role: m.role === 'user' ? 'user' : 'assistant', content: m.text }));
 
     try {
-      // Récupère le token depuis localStorage ou ton contexte auth
-const token = localStorage.getItem('token'); // ou depuis useAuth()
-console.log("SEND CHAT →", {
-  message: msg,
-  context,
-  lang: style,
-});
-
-const res = await fetch('/api/cv/chat', {
-  method: 'POST',
-  headers: {
-    'Content-Type': 'application/json',
-    'Authorization': `Bearer ${token}`,   // ← ajoute ça
-  },
-  body: JSON.stringify({ message: msg, context, lang: style }),
-});
-console.log("STATUS →", res.status);
-      // const res = await fetch('/api/cv/chat', {
-      //   method: 'POST',
-      //   headers: { 'Content-Type': 'application/json' },
-      //   body: JSON.stringify({ message: msg, context, lang: style }),
-      // });
-      
-      // console.log('STATUS =', res.status);
-      
-      // const text = await res.text();
-      // console.log('RESPONSE =', text);
-      // const res = await fetch('/api/cv/chat', {
-      //   method: 'POST',
-      //   headers: { 'Content-Type': 'application/json' },
-      //   body: JSON.stringify({ message: msg, context, lang: style }),
-      // });
+      const token = localStorage.getItem('token');
+      const res = await fetch('/api/cv/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${token}`,
+        },
+        body: JSON.stringify({ question: msg, cvId: null, history }),
+      });
       if (res.ok) {
         const data = await res.json();
-        setChatMsgs(p => [...p, { role:'ai', text: data.message || 'Je ne peux pas répondre.' }]);
+        setChatMsgs(p => [...p, { role:'ai', text: data.answer || 'Je ne peux pas répondre.' }]);
       } else {
         const err = await res.json().catch(()=>({}));
         throw new Error((err as {error?:string}).error || `Erreur ${res.status}`);
       }
     } catch (e: unknown) {
       const msg2 = e instanceof Error ? e.message : 'Erreur inconnue';
-      setChatMsgs(p => [...p, { role:'ai', text:`⚠ ${msg2}\n\nVérifie que GROQ_API_KEY est dans ton fichier .env.local` }]);
+      setChatMsgs(p => [...p, { role:'ai', text:`⚠ ${msg2}` }]);
     } finally {
       setChatLoading(false);
     }
@@ -418,7 +348,7 @@ console.log("STATUS →", res.status);
 
   // ── RENDER ─────────────────────────────────────────────────────────────────
   return (
-    <div style={{display:'grid',gridTemplateColumns:'480px 1fr',height:'100vh',overflow:'hidden',fontFamily:"'DM Sans','Inter',sans-serif",position:'relative'}}>
+    <div className="builder-main" style={{display:'grid',gridTemplateColumns:'480px 1fr',height:'100vh',overflow:'hidden',fontFamily:"'DM Sans','Inter',sans-serif",position:'relative'}}>
       <style>{`
         *{box-sizing:border-box}
         input,textarea,select{background:#faf8f4;border:1px solid #e8e4df;border-radius:7px;padding:8px 11px;font-family:inherit;font-size:13px;color:#1a1714;outline:none;transition:border-color .15s;width:100%}
@@ -430,9 +360,10 @@ console.log("STATUS →", res.status);
         .add-btn:hover{border-color:#8a8480;color:#1a1714;background:#faf8f4}
         .del-btn{border:none;background:none;cursor:pointer;color:#ccc;font-size:18px;padding:2px 6px;border-radius:4px;line-height:1;transition:color .15s}
         .del-btn:hover{color:#c00;background:#fee}
-        .s-tab{padding:8px 13px;border:none;background:none;cursor:pointer;font-family:inherit;font-size:12px;font-weight:500;color:#8a8480;border-bottom:2px solid transparent;white-space:nowrap;transition:all .15s}
+        .s-tab{padding:8px 13px;border:none;background:none;cursor:pointer;font-family:inherit;font-size:12px;font-weight:500;color:#8a8480;border-bottom:2px solid transparent;white-space:nowrap;transition:all .15s;flex-shrink:0}
         .s-tab:hover{color:#1a1714}
         .s-tab.active{color:#1a1714;border-bottom-color:#1a1714}
+        @media (max-width:640px){.s-tab{padding:6px 10px;font-size:11px}}
         @keyframes spin{to{transform:rotate(360deg)}}
         @keyframes slideUp{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}
         .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite}
@@ -444,7 +375,7 @@ console.log("STATUS →", res.status);
       `}</style>
 
       {/* ══════════ EDITOR ══════════ */}
-      <div style={{background:'#faf8f4',borderRight:'1px solid #e8e4df',display:'flex',flexDirection:'column',overflow:'hidden'}}>
+      <div className="builder-editor" style={{background:'#faf8f4',borderRight:'1px solid #e8e4df',display:'flex',flexDirection:'column',overflow:'hidden'}}>
 
         {/* Header */}
         <div style={{padding:'16px 24px 0',flexShrink:0}}>
@@ -663,7 +594,7 @@ console.log("STATUS →", res.status);
           </div>
         </div>
 
-        <div style={{flex:1,overflowY:'auto',display:'flex',justifyContent:'center',padding:'20px 14px'}}>
+        <div className="builder-preview" style={{flex:1,overflowY:'auto',display:'flex',justifyContent:'center',padding:'20px 14px'}}>
           <div id="cv-paper" style={{background:'#fff',width:595,minHeight:842,boxShadow:'0 4px 40px rgba(0,0,0,.25)',flexShrink:0}}>
             {cvHtml
               ? <div dangerouslySetInnerHTML={{__html:cvHtml}} />
@@ -685,7 +616,7 @@ console.log("STATUS →", res.status);
 
       {/* Chat panel */}
       {chatOpen && (
-        <div style={{position:'fixed',bottom:88,right:24,width:340,height:460,background:'#fff',borderRadius:16,boxShadow:'0 8px 40px rgba(0,0,0,.2)',display:'flex',flexDirection:'column',overflow:'hidden',zIndex:999,animation:'slideUp .25s ease'}}>
+        <div className="builder-chat" style={{position:'fixed',bottom:88,right:24,width:340,height:460,background:'#fff',borderRadius:16,boxShadow:'0 8px 40px rgba(0,0,0,.2)',display:'flex',flexDirection:'column',overflow:'hidden',zIndex:999,animation:'slideUp .25s ease'}}>
 
           {/* Chat header */}
           <div style={{background:ac,padding:'14px 16px',display:'flex',alignItems:'center',gap:10}}>

@@ -139,3 +139,55 @@ input::placeholder, textarea::placeholder { color: var(--muted); }
   background: linear-gradient(90deg, var(--green), var(--blue));
   transition: width 0.8s ease;
 }
+
+/* ============================================================
+   RESPONSIVE LAYER (mobile-first, no visual identity change)
+   ============================================================ */
+html, body { overflow-x: clip; }
+img { max-width: 100%; height: auto; }
+
+.page-container { width: 100%; max-width: 1100px; margin: 0 auto; padding: 24px 20px; }
+.top-nav { display: flex; align-items: center; gap: 8px; overflow-x: auto; max-width: 100%; }
+.top-nav > * { flex-shrink: 0; }
+
+.mobile-menu-btn { display: none; }
+.drawer-overlay { position: fixed; inset: 0; background: rgba(0,0,0,.4); z-index: 200; }
+.mobile-drawer { position: fixed; top: 0; right: 0; height: 100%; width: min(80vw, 300px); background: var(--bg2); border-left: 1px solid var(--border); z-index: 201; display: flex; flex-direction: column; gap: 4px; padding: 12px; overflow-y: auto; }
+.mobile-drawer a, .mobile-drawer button { min-height: 44px; display: flex; align-items: center; padding: 10px 14px; border-radius: 8px; font-size: 14px; color: var(--text); text-decoration: none; background: transparent; border: none; cursor: pointer; width: 100%; text-align: left; font-family: inherit; }
+.mobile-drawer a:hover, .mobile-drawer button:hover { background: var(--bg3); }
+
+@media screen and (max-width: 1024px) {
+  .page-container { max-width: 100% !important; }
+  .builder-main { grid-template-columns: 380px 1fr !important; }
+}
+
+@media screen and (max-width: 640px) {
+  .page-container { padding: 16px 12px !important; max-width: 100% !important; }
+  .btn { min-height: 44px; padding: 10px 16px; }
+  input, textarea, select { font-size: 16px !important; }
+  .landing-nav, .landing-footer { padding: 14px 16px !important; flex-wrap: wrap; gap: 10px; }
+  .landing-hero { padding: 48px 16px !important; }
+  .landing-features { padding: 48px 16px !important; }
+  .chat-panel, .builder-chat {
+    left: 8px !important; right: 8px !important; width: auto !important;
+    bottom: 76px !important; height: 70vh !important; max-width: none !important;
+  }
+  #cv-paper { width: 100% !important; min-height: auto !important; }
+  .job-card { flex-direction: column !important; align-items: stretch !important; }
+  .job-card .score-col { flex-direction: row !important; align-items: center !important; justify-content: space-between !important; }
+  .mobile-menu-btn { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; border: 1px solid var(--border); background: var(--bg3); color: var(--text); border-radius: 8px; font-size: 20px; cursor: pointer; }
+  .top-nav .nav-links { display: none !important; }
+  h1 { font-size: clamp(30px, 8vw, 48px); }
+  h2 { font-size: clamp(24px, 6vw, 32px); }
+}
+
+@media screen and (max-width: 768px) {
+  .builder-main { display: flex !important; flex-direction: column !important; height: auto !important; min-height: 100vh !important; overflow: visible !important; }
+  .builder-editor { width: 100% !important; min-width: 0 !important; border-right: none !important; border-bottom: 1px solid #e8e4df; }
+  .builder-preview { width: 100% !important; overflow: auto !important; justify-content: flex-start !important; padding: 12px 8px !important; }
+}
+
+@media screen and (max-width: 380px) {
+  .landing-hero h1 { font-size: 32px !important; }
+  .page-container { padding: 12px 10px !important; }
+}
