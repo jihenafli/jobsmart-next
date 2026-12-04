@@ -37,19 +37,28 @@ function extOf(name) {
 // Detect the real container kind from magic bytes.
 function detectSignature(buffer) {
   if (!buffer || buffer.length < 4) return null;
-  // PDF: "%PDF-"
-  if (buffer.length >= 5 &&
-      buffer[0] === 0x25 && buffer[1] === 0x50 &&
-      buffer[2] === 0x44 && buffer[3] === 0x46 && buffer[4] === 0x2d) {
-    return 'PDF';
-  }
-  // DOCX (zip container): "PK\x03\x04" (also allow empty-archive "PK\x05\x06")
+  const head = buffer.subarray(0, Math.min(buffer.length, 1024));
+  if (head.indexOf(Buffer.from('%PDF-')) !== -1) return 'PDF';
   if (buffer[0] === 0x50 && buffer[1] === 0x4b &&
       ((buffer[2] === 0x03 && buffer[3] === 0x04) ||
        (buffer[2] === 0x05 && buffer[3] === 0x06))) {
     return 'DOCX';
   }
   return null;
+}
+
+async function parsePdf(buffer) {
+  try {
+    return await pdfParse(buffer);
+  } catch (first) {
+    console.error('PDF parse failed:', first && first.name, first && first.message);
+    try {
+      return await pdfParse(buffer, { version: 'v2.0.550' });
+    } catch (second) {
+      console.error('PDF fallback failed:', second && second.name, second && second.message);
+      throw new ExtractError('PDF_PARSE_FAILED', 'PDF non lisible (chiffré ou non supporté)');
+    }
+  }
 }
 
 function normalizeWhitespace(text) {
@@ -99,15 +108,17 @@ async function extractText({ buffer, mimetype, originalname }) {
   let raw = '';
   try {
     if (sig === 'PDF') {
-      const parsed = await pdfParse(buffer);
+      const parsed = await parsePdf(buffer);
       raw = parsed && parsed.text;
     } else {
       const result = await mammoth.extractRawText({ buffer });
       raw = result && result.value;
     }
   } catch (e) {
-    // Corrupted / unreadable document — never fabricate content.
-    throw new ExtractError('CORRUPTED', 'Document illisible ou corrompu');
+    if (e instanceof ExtractError) throw e;
+    console.error('Extraction failed:', e && e.name, e && e.message);
+    throw new ExtractError(sig === 'PDF' ? 'PDF_PARSE_FAILED' : 'CORRUPTED',
+      sig === 'PDF' ? 'PDF non lisible (chiffré ou non supporté)' : 'Document illisible ou corrompu');
   }
 
   const text = normalizeWhitespace(raw);

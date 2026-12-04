@@ -8,10 +8,13 @@ const { makeDocx, LONG_TEXT } = require('./helpers');
 
 const pdfPath = require.resolve('pdf-parse', { paths: [path.join(__dirname, '..')] });
 let pdfMode = 'ok';
+let pdfCalls = 0;
 require.cache[pdfPath] = {
   id: pdfPath, filename: pdfPath, loaded: true,
-  exports: async () => {
+  exports: async (buffer, options) => {
+    pdfCalls += 1;
     if (pdfMode === 'ok') return { text: LONG_TEXT };
+    if (pdfMode === 'fallback' && options && options.version === 'v2.0.550') return { text: LONG_TEXT };
     throw new Error('corrupt pdf');
   },
 };
@@ -34,9 +37,26 @@ test('valid PDF extraction (pdf-parse branch)', async () => {
   assert.ok(text.includes('Amine'));
 });
 
-test('corrupted PDF -> CORRUPTED', async () => {
+test('corrupted PDF -> PDF_PARSE_FAILED', async () => {
   pdfMode = 'throw';
-  assert.strictEqual(await codeOf(() => extractText({ buffer: pdfBuf(), mimetype: PDF_MIME, originalname: 'cv.pdf' })), 'CORRUPTED');
+  assert.strictEqual(await codeOf(() => extractText({ buffer: pdfBuf(), mimetype: PDF_MIME, originalname: 'cv.pdf' })), 'PDF_PARSE_FAILED');
+  pdfMode = 'ok';
+});
+
+test('PDF with leading bytes before header is accepted', async () => {
+  pdfMode = 'ok';
+  const buf = Buffer.concat([Buffer.alloc(16, 0x20), pdfBuf()]);
+  const { kind } = await extractText({ buffer: buf, mimetype: PDF_MIME, originalname: 'cv.pdf' });
+  assert.strictEqual(kind, 'PDF');
+});
+
+test('PDF parser fallback is used when default engine fails', async () => {
+  pdfMode = 'fallback';
+  pdfCalls = 0;
+  const { kind, text } = await extractText({ buffer: pdfBuf(), mimetype: PDF_MIME, originalname: 'cv.pdf' });
+  assert.strictEqual(kind, 'PDF');
+  assert.ok(text.includes('Amine'));
+  assert.ok(pdfCalls >= 2);
   pdfMode = 'ok';
 });
 

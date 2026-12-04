@@ -14,6 +14,7 @@ const allowedOrigins = [
   'http://localhost:3000',
   process.env.FRONTEND_URL,
   'https://jobsmart-next.vercel.app', // fallback en dur si FRONTEND_URL n'est pas défini sur Render
+  'https://jobsmart-next-tqhl-rhyt51qpr-jobsmart-s-projects.vercel.app', // staging Vercel
 ].filter(Boolean);
 
 // ── Socket.io ──
