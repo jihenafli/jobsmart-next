@@ -7,10 +7,16 @@ const CVSchema = new mongoose.Schema({
   rawText:      String,
   pdfBuffer:    Buffer,   // ✅ PDF original stocké en binaire
   analysis: {
-    skills: [String], experience: String, education: String,
-    languages: [String], jobTitles: [String], summary: String,
-    atsScore: Number, missingKeywords: [String],
-    strengths: [String], improvements: [String],
+    skills:          { type: [String], default: [] },
+    experience:      { type: String, enum: ['junior', 'mid-level', 'senior', ''], default: '' },
+    education:       { type: String, default: '' },
+    languages:       { type: [String], default: [] },
+    jobTitles:       { type: [String], default: [] },
+    summary:         { type: String, default: '' },
+    atsScore:        { type: Number, min: 0, max: 100, default: 0 },
+    missingKeywords: { type: [String], default: [] },
+    strengths:       { type: [String], default: [] },
+    improvements:    { type: [String], default: [] },
   },
   createdAt: { type: Date, default: Date.now },
 });

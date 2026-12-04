@@ -2,7 +2,8 @@ const Groq = require('groq-sdk');
 const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
 const MODEL = 'openai/gpt-oss-20b';
 
-// ✅ Extrait le premier bloc JSON valide dans n'importe quelle réponse
+const MAX_RETRIES = 2;
+
 function extractJSON(text) {
   text = text.replace(/```json/g, '').replace(/```/g, '').trim();
   const start = text.indexOf('{');
@@ -11,7 +12,6 @@ function extractJSON(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
-// ✅ Nettoie le texte PDF mal extrait (colonnes, caractères spéciaux)
 function cleanCVText(text) {
   return text
     .replace(/\r\n/g, '\n')
@@ -21,26 +21,52 @@ function cleanCVText(text) {
     .trim();
 }
 
+function validateAnalysis(a) {
+  if (!a || typeof a !== 'object') throw new Error('Analyse invalide: pas un objet');
+  const required = ['skills','experience','education','languages','jobTitles','summary','atsScore','missingKeywords','strengths','improvements'];
+  for (const k of required) {
+    if (!(k in a)) throw new Error('Analyse invalide: champ manquant ' + k);
+  }
+  if (typeof a.atsScore !== 'number' || a.atsScore < 0 || a.atsScore > 100) {
+    throw new Error('Analyse invalide: atsScore doit être un nombre entre 0 et 100');
+  }
+  if (!Array.isArray(a.skills)) throw new Error('Analyse invalide: skills doit être un tableau');
+  if (!Array.isArray(a.languages)) throw new Error('Analyse invalide: languages doit être un tableau');
+  if (!Array.isArray(a.jobTitles)) throw new Error('Analyse invalide: jobTitles doit être un tableau');
+  if (!Array.isArray(a.missingKeywords)) throw new Error('Analyse invalide: missingKeywords doit être un tableau');
+  if (!Array.isArray(a.strengths)) throw new Error('Analyse invalide: strengths doit être un tableau');
+  if (!Array.isArray(a.improvements)) throw new Error('Analyse invalide: improvements doit être un tableau');
+  const allowedExperience = ['junior', 'mid-level', 'senior', ''];
+  if (!allowedExperience.includes(a.experience)) throw new Error('Analyse invalide: experience doit être junior, mid-level, senior ou vide');
+  if (typeof a.education !== 'string') throw new Error('Analyse invalide: education doit être une chaîne');
+  if (typeof a.summary !== 'string') throw new Error('Analyse invalide: summary doit être une chaîne');
+  return a;
+}
+
 class ResumeAgent {
 
   async analyze(cvText) {
+    if (!cvText || typeof cvText !== 'string' || cvText.trim().length < 30) {
+      throw new Error('CV texte insuffisant pour l\'analyse');
+    }
     console.log('🤖 Resume Agent: analyse CV...');
     console.log('📄 CV text length:', cvText.length);
 
-    // ✅ Nettoyer et tronquer intelligemment (augmenté à 5000 chars)
     const cleaned = cleanCVText(cvText);
     const truncated = cleaned.slice(0, 5000);
 
     console.log('📄 Cleaned CV length:', truncated.length);
-    console.log('📄 CV preview:', truncated.slice(0, 200));
 
-    const res = await groq.chat.completions.create({
-      model: MODEL,
-      temperature: 0.1,
-      max_tokens: 1500,
-      messages: [{
-        role: 'user',
-        content: `Tu es un expert RH. Analyse ce CV et extrait les informations.
+    let lastErr;
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const res = await groq.chat.completions.create({
+          model: MODEL,
+          temperature: 0.1,
+          max_tokens: 1500,
+          messages: [{
+            role: 'user',
+            content: `Tu es un expert RH. Analyse ce CV et extrait les informations.
 Réponds UNIQUEMENT avec un objet JSON valide, rien d'autre avant ou après.
 Si une information n'est pas trouvée, mets une valeur vide ou un tableau vide.
 
@@ -60,59 +86,59 @@ Format JSON attendu (pur, sans texte autour):
   "strengths": ["point fort 1", "point fort 2"],
   "improvements": ["amélioration 1", "amélioration 2"]
 }`
-      }],
-    });
+          }],
+        });
 
-    const raw = res.choices[0].message.content;
-    console.log('📄 Resume Agent raw response (200 chars):', raw.slice(0, 200));
+        const raw = res.choices[0].message.content;
+        console.log('📄 Resume Agent raw response (200 chars):', raw.slice(0, 200));
 
-    try {
-      const parsed = extractJSON(raw);
-      console.log('✅ Resume Agent parsed skills:', parsed.skills?.length, '| jobTitles:', parsed.jobTitles?.length);
-      return parsed;
-    } catch (e) {
-      console.error('❌ Resume Agent parse error:', e.message);
-      console.error('Raw response:', raw.slice(0, 500));
-
-      // ✅ Fallback: essayer de déduire manuellement depuis le texte
-      return {
-        skills: [],
-        experience: truncated.toLowerCase().includes('master') || truncated.toLowerCase().includes('senior') ? 'mid-level' : 'junior',
-        education: '',
-        languages: [],
-        jobTitles: [],
-        summary: '',
-        atsScore: 60,
-        missingKeywords: [],
-        strengths: [],
-        improvements: []
-      };
+        const parsed = extractJSON(raw);
+        const validated = validateAnalysis(parsed);
+        console.log('✅ Resume Agent parsed skills:', validated.skills?.length, '| jobTitles:', validated.jobTitles?.length);
+        return validated;
+      } catch (e) {
+        lastErr = e;
+        console.error('❌ Resume Agent attempt ' + (attempt + 1) + ' failed:', e.message);
+        if (attempt < MAX_RETRIES) continue;
+        throw e;
+      }
     }
+    throw lastErr || new Error('Échec de l\'analyse du CV');
   }
 
   async calculateATS(cvText, jobDescription) {
+    if (!cvText || typeof cvText !== 'string') throw new Error('CV texte manquant');
+    if (!jobDescription || typeof jobDescription !== 'string') throw new Error('Description de poste manquante');
+
     const cleaned = cleanCVText(cvText);
-    const res = await groq.chat.completions.create({
-      model: MODEL,
-      temperature: 0.1,
-      max_tokens: 400,
-      messages: [{
-        role: 'user',
-        content: `Compare ce CV avec cette offre. Réponds UNIQUEMENT en JSON pur, sans texte avant ou après.
+    let lastErr;
+    for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+      try {
+        const res = await groq.chat.completions.create({
+          model: MODEL,
+          temperature: 0.1,
+          max_tokens: 400,
+          messages: [{
+            role: 'user',
+            content: `Compare ce CV avec cette offre. Réponds UNIQUEMENT en JSON pur, sans texte avant ou après.
 
 CV: ${cleaned.slice(0, 1000)}
 Offre: ${jobDescription.slice(0, 600)}
 
 JSON:
 {"atsScore": 85, "matchedKeywords": ["Python"], "missingKeywords": ["Docker"], "recommendation": "conseil court"}`
-      }],
-    });
+          }],
+        });
 
-    try {
-      return extractJSON(res.choices[0].message.content);
-    } catch {
-      return { atsScore: 65, matchedKeywords: [], missingKeywords: [], recommendation: '' };
+        return extractJSON(res.choices[0].message.content);
+      } catch (e) {
+        lastErr = e;
+        console.error('❌ calculateATS attempt ' + (attempt + 1) + ' failed:', e.message);
+        if (attempt < MAX_RETRIES) continue;
+        throw e;
+      }
     }
+    throw lastErr || new Error('Échec du calcul ATS');
   }
 }
 
