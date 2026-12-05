@@ -56,6 +56,7 @@ export default function Dashboard() {
   const [cvInfo, setCvInfo]       = useState<any>(null);
   const [cvVersions, setCvVersions] = useState<any[]>([]);
   const [menuOpen, setMenuOpen]   = useState(false);
+  const [pendingAction, setPendingAction] = useState<'search'|null>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -64,24 +65,32 @@ export default function Dashboard() {
     return () => window.removeEventListener('keydown', onKey);
   }, [menuOpen]);
 
+  const applyCv = (d:any) => {
+    const next = d && (d._id || d.cvId) ? { ...d, cvId: d.cvId || d._id } : null;
+    setCvInfo(next);
+    setCv(next);
+  };
+
   const loadCv = async () => {
     try {
       const r = await api.get('/api/cv/my');
-      setCvInfo(r.data);
+      applyCv(r.data);
       const v = await api.get('/api/cv/versions');
       setCvVersions(v.data || []);
-    } catch { setCvInfo(null); setCvVersions([]); }
+    } catch { applyCv(null); setCvVersions([]); }
   };
 
   useEffect(() => {
     (async () => {
       try {
         const r = await api.get('/api/cv/my');
-        setCvInfo(r.data);
+        applyCv(r.data);
         const v = await api.get('/api/cv/versions');
         setCvVersions(v.data || []);
       } catch (e:any) {
-        if (e.response?.status === 409) window.location.href = '/cv?onboarding=1';
+        applyCv(null);
+        setCvVersions([]);
+        if (e.response?.status === 409) setStep(0);
       }
     })();
   }, []);
@@ -112,13 +121,26 @@ export default function Dashboard() {
     setCvLoading(true); setError('');
     const fd = new FormData(); fd.append('cv', file);
     await withAgent(['Resume Agent'], async () => {
-      try { const res = await api.post('/api/cv/upload', fd); setCv(res.data); await loadCv(); }
+      try {
+        const res = await api.post('/api/cv/upload', fd);
+        applyCv(res.data.cv || res.data);
+        await loadCv();
+        const next = pendingAction;
+        setPendingAction(null);
+        setStep(next === 'search' ? 1 : 0);
+      }
       catch (e:any) { setError(e.response?.data?.error || 'Erreur upload CV'); }
       finally { setCvLoading(false); }
     });
   };
 
   const searchJobs = async () => {
+    if (!cv && !cvInfo) {
+      setPendingAction('search');
+      setStep(0);
+      setError('Uploade ton CV pour lancer la recherche.');
+      return;
+    }
     setJobsLoading(true); setError(''); setJobs([]);
     await withAgent(['Hunter Agent'], async () => {
       try {
@@ -126,7 +148,15 @@ export default function Dashboard() {
         setJobs(res.data.jobs || []);
         if (!res.data.jobs?.length) setError('Aucune offre trouvée. Vérifie ta clé JSEARCH_API_KEY dans le backend.');
         setStep(2);
-      } catch (e:any) { setError(e.response?.data?.error || 'Erreur recherche'); }
+      } catch (e:any) {
+        if (e.response?.status === 409) {
+          setPendingAction('search');
+          setStep(0);
+          setError('Uploade ton CV pour lancer la recherche.');
+        } else {
+          setError(e.response?.data?.error || 'Erreur recherche');
+        }
+      }
       finally { setJobsLoading(false); }
     });
   };
@@ -354,6 +384,12 @@ export default function Dashboard() {
                       </span>
                     </div>
                   )}
+                </div>
+
+                <div style={{ display:'flex', gap:8, flexWrap:'wrap', justifyContent:'flex-end', marginBottom:12 }}>
+                  <button className="btn" onClick={()=>setStep(1)}>🔎 Lancer recherche</button>
+                  <Link href="/cv" className="btn">📊 Score ATS</Link>
+                  <Link href="/cv-builder" className="btn">📝 Créer CV</Link>
                 </div>
 
                 <div style={{ display:'flex', justifyContent:'flex-end' }}>

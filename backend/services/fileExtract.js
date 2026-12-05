@@ -49,15 +49,10 @@ function detectSignature(buffer) {
 
 async function parsePdf(buffer) {
   try {
-    return await pdfParse(buffer);
-  } catch (first) {
-    console.error('PDF parse failed:', first && first.name, first && first.message);
-    try {
-      return await pdfParse(buffer, { version: 'v2.0.550' });
-    } catch (second) {
-      console.error('PDF fallback failed:', second && second.name, second && second.message);
-      throw new ExtractError('PDF_PARSE_FAILED', 'PDF non lisible (chiffré ou non supporté)');
-    }
+    return await pdfParse(buffer, { version: 'v2.0.550' });
+  } catch (e) {
+    console.error('PDF parse failed:', e && e.name, e && e.message);
+    throw new ExtractError('PDF_PARSE_FAILED', 'PDF non lisible (chiffré ou non supporté)');
   }
 }
 

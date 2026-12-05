@@ -44,11 +44,16 @@ async function resolveCV(req, res) {
     }
     return cv;
   }
-  const cv = await CV.findOne({ userId: req.user._id, status: 'active', active: true })
+  const active = await CV.find({ userId: req.user._id, status: 'active', active: true })
     .sort({ uploadedAt: -1, createdAt: -1 });
+  const cv = cvPolicy.pickActive(active);
   if (!cv) {
     res.status(409).json({ error: 'Aucun CV actif. Uploadez votre CV pour activer cette fonctionnalité.', code: 'CV_REQUIRED' });
     return null;
+  }
+  const duplicates = cvPolicy.duplicateActiveIds(active, cv);
+  if (duplicates.length) {
+    await CV.updateMany({ _id: { $in: duplicates } }, { active: false });
   }
   return cv;
 }
@@ -236,7 +241,15 @@ router.post('/chat', auth, async (req, res) => {
     if (cvId) {
       cv = await CV.findOne({ _id: cvId, userId: req.user._id });
     } else {
-      cv = await CV.findOne({ userId: req.user._id, status: 'active', active: true }).sort({ uploadedAt: -1, createdAt: -1 });
+      const active = await CV.find({ userId: req.user._id, status: 'active', active: true })
+        .sort({ uploadedAt: -1, createdAt: -1 });
+      cv = cvPolicy.pickActive(active);
+      if (cv) {
+        const duplicates = cvPolicy.duplicateActiveIds(active, cv);
+        if (duplicates.length) {
+          await CV.updateMany({ _id: { $in: duplicates } }, { active: false });
+        }
+      }
     }
     if (cv) {
       cvContext = `

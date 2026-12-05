@@ -38,6 +38,8 @@ Module._load = function (request, parent, isMain) {
           if (q && q._id) return Promise.resolve(cvById[q._id] || null);
           return { sort: async () => cvDoc };
         },
+        find: () => ({ sort: async () => [cvDoc] }),
+        updateMany: async () => ({ modifiedCount: 0 }),
         findByIdAndUpdate: async () => ({}),
       },
     };

@@ -40,7 +40,11 @@ Module._load = function (request, parent, isMain) {
   }
   if (request === '../models/models') {
     return {
-      CV: { findOne: () => ({ sort: async () => cvDoc }) },
+      CV: {
+        findOne: () => ({ sort: async () => cvDoc }),
+        find: () => ({ sort: async () => [cvDoc] }),
+        updateMany: async () => ({ modifiedCount: 0 }),
+      },
       Application: { find: async () => [] },
     };
   }

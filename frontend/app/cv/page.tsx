@@ -129,7 +129,8 @@ export default function CVPage() {
     const fd = new FormData(); fd.append('cv', file);
     try {
       const res = await api.post('/api/cv/upload', fd);
-      setCv(res.data);
+      const uploaded = res.data.cv || res.data;
+      setCv({ ...uploaded, cvId: uploaded.cvId || uploaded._id });
     } catch (e:any) { setError(e.response?.data?.error || 'Erreur upload'); }
     finally { setUploading(false); }
   };

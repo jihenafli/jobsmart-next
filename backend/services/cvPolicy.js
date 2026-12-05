@@ -7,6 +7,15 @@ function pickActive(list) {
   return active.slice().sort((a, b) => new Date(b.uploadedAt || b.createdAt || 0) - new Date(a.uploadedAt || a.createdAt || 0))[0];
 }
 
+// Ids of duplicate active versions that must be deactivated, keeping `keep`.
+function duplicateActiveIds(list, keep) {
+  if (!keep) return [];
+  return (list || [])
+    .filter(c => c && c._id && String(c._id) !== String(keep._id) &&
+                 c.active === true && c.status === 'active')
+    .map(c => c._id);
+}
+
 // Ownership: the CV's userId must equal the authenticated user id.
 function canAccess(cv, userId) {
   return !!cv && String(cv.userId) === String(userId);
@@ -25,4 +34,4 @@ function fileTypeOf(filename) {
   return '';
 }
 
-module.exports = { pickActive, canAccess, isUsable, fileTypeOf };
+module.exports = { pickActive, duplicateActiveIds, canAccess, isUsable, fileTypeOf };

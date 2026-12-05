@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { pickActive, canAccess, isUsable, fileTypeOf } = require('../services/cvPolicy');
+const { pickActive, duplicateActiveIds, canAccess, isUsable, fileTypeOf } = require('../services/cvPolicy');
 
 test('pickActive returns null when no CV', () => {
   assert.strictEqual(pickActive([]), null);
@@ -18,6 +18,13 @@ test('pickActive picks most recent active version', () => {
   const a = { userId: 'u1', status: 'active', active: true, uploadedAt: new Date(1) };
   const b = { userId: 'u1', status: 'active', active: true, uploadedAt: new Date(2) };
   assert.strictEqual(pickActive([a, b]), b);
+});
+
+test('duplicateActiveIds keeps only the selected active CV', () => {
+  const keep = { _id: 'new', status: 'active', active: true, uploadedAt: new Date(2) };
+  const old = { _id: 'old', status: 'active', active: true, uploadedAt: new Date(1) };
+  assert.deepStrictEqual(duplicateActiveIds([keep, old], keep), ['old']);
+  assert.deepStrictEqual(duplicateActiveIds([keep], keep), []);
 });
 
 test('canAccess enforces ownership', () => {

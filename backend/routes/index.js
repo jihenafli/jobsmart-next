@@ -212,7 +212,8 @@ cvRouter.post('/upload', auth, upload.single('cv'), async (req, res) => {
     if (io) io.to(req.user._id.toString()).emit('agent:done', {
       agent: 'Resume Agent', message: 'CV analysé'
     });
-    res.json({ cvId: cv._id, analysis, status: cv.status });
+    const payload = cv && typeof cv.toObject === 'function' ? cv.toObject() : cv;
+    res.json({ ...(payload || {}), cvId: cv._id, analysis, status: cv.status });
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
@@ -220,11 +221,16 @@ cvRouter.post('/upload', auth, upload.single('cv'), async (req, res) => {
 
 // Active CV for the authenticated user (409 CV_REQUIRED when none).
 async function activeCVOrFail(req, res) {
-  const cv = await CV.findOne({ userId: req.user._id, status: 'active', active: true })
+  const active = await CV.find({ userId: req.user._id, status: 'active', active: true })
     .sort({ uploadedAt: -1, createdAt: -1 });
+  const cv = cvPolicy.pickActive(active);
   if (!cv) {
     res.status(409).json({ error: 'Aucun CV actif. Uploadez votre CV pour activer cette fonctionnalité.', code: 'CV_REQUIRED' });
     return null;
+  }
+  const duplicates = cvPolicy.duplicateActiveIds(active, cv);
+  if (duplicates.length) {
+    await CV.updateMany({ _id: { $in: duplicates } }, { active: false });
   }
   return cv;
 }

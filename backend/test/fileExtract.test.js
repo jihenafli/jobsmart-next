@@ -9,10 +9,12 @@ const { makeDocx, LONG_TEXT } = require('./helpers');
 const pdfPath = require.resolve('pdf-parse', { paths: [path.join(__dirname, '..')] });
 let pdfMode = 'ok';
 let pdfCalls = 0;
+let pdfOptions = null;
 require.cache[pdfPath] = {
   id: pdfPath, filename: pdfPath, loaded: true,
   exports: async (buffer, options) => {
     pdfCalls += 1;
+    pdfOptions = options;
     if (pdfMode === 'ok') return { text: LONG_TEXT };
     if (pdfMode === 'fallback' && options && options.version === 'v2.0.550') return { text: LONG_TEXT };
     throw new Error('corrupt pdf');
@@ -50,13 +52,15 @@ test('PDF with leading bytes before header is accepted', async () => {
   assert.strictEqual(kind, 'PDF');
 });
 
-test('PDF parser fallback is used when default engine fails', async () => {
+test('PDF parser uses v2.0.550 on the first call', async () => {
   pdfMode = 'fallback';
   pdfCalls = 0;
+  pdfOptions = null;
   const { kind, text } = await extractText({ buffer: pdfBuf(), mimetype: PDF_MIME, originalname: 'cv.pdf' });
   assert.strictEqual(kind, 'PDF');
   assert.ok(text.includes('Amine'));
-  assert.ok(pdfCalls >= 2);
+  assert.strictEqual(pdfCalls, 1);
+  assert.strictEqual(pdfOptions.version, 'v2.0.550');
   pdfMode = 'ok';
 });
 
